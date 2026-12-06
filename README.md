@@ -1,6 +1,6 @@
 # NocturneFix
 
-Correções não oficiais para **Nocturne** (1999, Terminal Reality) rodar bem em PCs atuais, no **Windows** e no **Linux (Wine)**.
+Correções não oficiais para **Nocturne** (1999, Terminal Reality) rodar bem em PCs atuais, no **Windows** e no **Linux (Wine)**. Desde a 1.6, também para **Blair Witch Volume I, II e III** (2000, mesmo motor); veja [Blair Witch](#blair-witch-vol-iiii).
 
 > 🇺🇸 English summary [below](#english).
 
@@ -75,6 +75,22 @@ Se algo der errado no 3D, o `tridx9.dll` grava um log em `tridx9.log` na pasta d
 
 **Atualizando de uma versão anterior:** é só rodar o `NocturneFix.exe` novo. Ele reconhece um exe corrigido por versão anterior, desfaz as correções antigas e atualiza tudo (inclusive para a 1.00.52). Instalou um ato depois (instalação mínima)? Rode o fix de novo para atualizar os arquivos dele.
 
+## Blair Witch Vol. I–III
+
+O mesmo `NocturneFix.exe` reconhece os executáveis dos três volumes (pelo SHA-256) e aplica:
+
+| Problema | Correção |
+|----------|----------|
+| Personagens pretos e falhas com o renderizador original (DirectX 7) | o `tridx9` (variante para o Blair Witch, com as 53 funções do renderizador desses jogos) é instalado **no lugar do `tridx7.dll`**; o original fica como `tridx7.dll.orig` |
+| Crash com a tela de 8 bits, loadings lentos, CPU no máximo | as mesmas correções do Nocturne (8 bits, timer, limite de 60 FPS) |
+| Menu de resolução até 1280×960 | texto com a resolução real e opções de 640×480 a 1920×1200 (filtradas pelo desktop) |
+| Fechar a janela (Alt+F4/X) deixava o jogo rodando invisível | fechar a janela encerra o jogo |
+
+Uso: copie o `NocturneFix.exe` para a pasta do volume (onde está o `nocturne.exe`, o `blairwitch2.exe` ou o `bw3.exe`) e rode, como no Nocturne. Os exes suportados são os da versão inglesa (Vol. I `c30b8ba3…`, Vol. II `2b7d2c49…`, Vol. III `a4f181f2…`).
+Para desfazer: volte o exe e o `tridx7.dll` pelos arquivos `.orig`.
+
+O renderizador é instalado com o nome `tridx7.dll` porque o jogo regrava `rendererDLLPath=tridx7.dll` ao sair das opções. Testado só no Linux/Wine (driver Wayland). Algumas coleções trazem o dgVoodoo (`DDraw.dll`, `D3DImm.dll`, `D3D8.dll`) na pasta; no Wine ele não é carregado, no Windows ainda não foi testado junto com o fix.
+
 ### Observações para Windows
 
 - Se o jogo estiver em `C:\Program Files`, o Windows pedirá permissão de administrador (UAC). Isso é necessário para gravar na pasta.
@@ -115,6 +131,8 @@ cd src && ./build.sh      # requer clang, lld, llvm (llvm-dlltool, llvm-rc) e wi
 
 O patch oficial entra como um pacote de deltas (`src/v52delta.bin`) que **não fica no repositório**, porque contém dados do jogo. Para gerá-lo, você precisa dos arquivos da 1.0 e dos mesmos arquivos já na 1.00.52: `tools/mk_v52delta.py pasta_1.0 pasta_1.00.52 src/v52delta.bin` (veja [`docs/TECNICO.md`](docs/TECNICO.md)).
 
+As correções do Blair Witch também entram como deltas (`src/bwdelta.bin`, só com os bytes das correções), gerados a partir dos três exes originais: `tools/mk_bwdelta.py vol1/nocturne.exe vol2/blairwitch2.exe vol3/bw3.exe src/bwdelta.bin`. A referência em Python é o [`tools/patch_bw.py`](tools/patch_bw.py); o `build.sh` compila também a variante do renderizador (`src/build_bw.sh`, `-DBW`).
+
 Nada usa runtime C: tudo chama a API Win32 e o Direct3D 9 diretamente.
 
 - [`src/fix/nocturnefix.c`](src/fix/nocturnefix.c): o patcher (embute o `tridx9.dll` e os deltas do patch oficial).
@@ -146,6 +164,8 @@ Projeto de fã, sem relação com a Terminal Reality, a Gathering of Developers 
 6. "Skip cinematic" no longer freezes the game forever on cutscenes that have no skip point (an original bug: the fallback fast-forward stopped updating animations, so the cutscene never ended).
 7. **New Direct3D 9 renderer (`tridx9.dll`)** written from scratch to replace the original DirectX 7 one, removing its 1024-line limit: the game runs at up to **1920×1200** (the cap comes from the game executable's own 1200-row tables).
 8. Better image out of the box: the 640×480 pre-rendered backgrounds are upscaled with bicubic + adaptive sharpening (AMD CAS style), plus 16x anisotropic filtering and vsync. Optional `d3d9Sharpen`/`d3d9Upscale`/`d3d9Aniso`/`d3d9VSync` keys in `system\render.ini`.
+
+**Blair Witch Volume I, II and III** (same engine, English versions) are supported since 1.6: put `NocturneFix.exe` in the volume's folder and run it. It patches the exe (8-bit crash, timer/slow loads, 60 FPS limiter, resolution menu up to 1920×1200, closing the window now quits instead of leaving the game running invisibly) and installs a Blair Witch build of the Direct3D 9 renderer **as `tridx7.dll`** (the game rewrites `rendererDLLPath` to `tridx7.dll`), which also fixes black characters under Wine. Originals are kept as `.orig`. Tested on Linux/Wine only.
 
 Running a newer `NocturneFix.exe` over an older install upgrades it automatically (including to 1.00.52). The renderer also recovers from Direct3D 9 device loss (alt-tab) and keeps CPU usage on par with the original renderer.
 

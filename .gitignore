@@ -5,6 +5,7 @@
 *.dll
 *.exe
 src/fix/tridx9_dll.h
+src/fix/tridx9bw_dll.h
 # patch oficial 1.00.52 (deltas com dados do jogo): gerado fora do git
 *.bin
 # nunca versionar arquivos do jogo
