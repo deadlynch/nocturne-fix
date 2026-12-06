@@ -27,4 +27,4 @@ MoveFileA@8
 GetFullPathNameA@16
 MultiByteToWideChar@24
 WideCharToMultiByte@32
-VirtualFree@12
+VirtualFree@12 SetFilePointer@16 SetEndOfFile@4

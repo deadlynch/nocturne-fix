@@ -8,6 +8,7 @@ Um único executável (`NocturneFix.exe`, ~3 MB) que **atualiza o jogo para a v1
 
 ## Novidades
 
+- **1.7** — **sons de armas remasterizados** nos quatro jogos: tiro com impacto grave, estalo mais nítido e cauda de ambiente (veja [Sons de armas](#sons-de-armas)). Processados na hora a partir dos sons do seu próprio jogo; `NocturneFix --som-original` volta aos originais.
 - **1.6.3** — corrige um bug do próprio fix: depois de **~30 minutos de jogo** o relógio do jogo parava e o jogo "congelava" (por exemplo, ao fechar o menu de pausa). Atualize se você usa qualquer versão anterior com a correção de carregamentos.
 - **1.6.2 / 1.6.1** — some a **listra fina nas bordas** da tela (defeito das imagens de fundo originais, visível quando ampliadas); Blair Witch: não fecha mais ao repetir uma fala antes de ela acabar.
 - **1.6** — suporte a **Blair Witch Volume I, II e III**.
@@ -27,6 +28,24 @@ Para atualizar, basta rodar o `NocturneFix.exe` novo na pasta do jogo.
 | 5 | Menu de opções só oferecia até 1280×1024 (e mostrava "320×240" para qualquer outra) | lista **640×480 até 1920×1200**, só as que cabem no seu monitor |
 | + | Preso em **640×480** e limitado a **1024 linhas** | **`tridx9.dll`**: renderizador **Direct3D 9** escrito do zero no lugar do original (DirectX 7). Roda até **1920×1200** |
 | + | Cenários borrados em resolução alta | fundos ampliados com **bicúbico + nitidez adaptativa** (estilo AMD CAS), **filtro anisotrópico 16x** e **vsync**, já ligados por padrão. As bordas defeituosas das imagens originais (listra clara na direita/no topo) são ignoradas (`d3d9TrimEdges=0` no `system\render.ini` desliga) |
+
+### Sons de armas
+
+Os disparos originais são gravações mono de 22 kHz de 1999, abafadas e sem peso. O NocturneFix pega os WAVs de armas que já estão no `.POD` do jogo e gera versões novas em 48 kHz:
+
+- **impacto grave** sintetizado sob cada disparo (varredura de 120 a 40 Hz);
+- **estalo** recuperado (excitador harmônico para as frequências que a gravação de 22 kHz cortou), com saturação e compressão;
+- **cauda de ambiente** de ~2,5 s (reflexões e ruído decaindo, por convolução), o tiro "rolando" ao longe;
+- volume igualado ao original (+3 dB), mono para o posicionamento 3D continuar funcionando.
+
+| Jogo | Sons tratados |
+|---|---|
+| Nocturne | Colt .45, espingarda, elephant gun, metralhadora, lança-chamas, torreta, tiros dos inimigos, engatilhar/sem munição (18) |
+| Blair Witch I | Colt .45, espingarda, elephant gun, metralhadora, rifle com silenciador, lança-chamas, mecânica (11) |
+| Blair Witch II | Colt .45, espingarda, coronhada, sem munição (4) |
+| Blair Witch III | flintlock, blunderbuss, cajados (fogo, raio, sagrado, queimar), explosões, tempestade (13) |
+
+Nenhum som vem dentro do patcher: tudo é calculado a partir dos arquivos do seu jogo (leva poucos segundos). Os sons novos são **anexados no fim do `.POD`** e só as entradas da tabela apontam para eles; os dados originais continuam no arquivo. **Para voltar aos sons originais:** `NocturneFix.exe --som-original` (restaura a tabela, guardada em `SOUND.POD.nfsom`/`HH_SOUNDS.POD.nfsom`, e devolve o `.POD` ao tamanho original). Com o jogo aberto o `.POD` fica bloqueado e os sons não são alterados: feche o jogo e rode de novo.
 
 A resolução inicial é escolhida pela sua tela: a maior da lista que cabe nela com a mesma proporção (por exemplo 1920×1080 num monitor Full HD). Dá para trocar no jogo em **Options → Graphic options → Resolution**.
 
@@ -83,9 +102,10 @@ O NocturneFix:
 - salva o exe oficial sem correções como **`nocturne.exe.orig`**;
 - aplica as correções;
 - instala o `tridx9.dll` (renderizador Direct3D 9) e configura o `system\nocturne.ini` para usá-lo;
+- remasteriza os sons de armas no `SOUND.POD` ([Sons de armas](#sons-de-armas));
 - no Wine, também define `csmt=0` (menos uso de CPU) e o driver gráfico `wayland,x11`.
 
-**Para desfazer:** apague o `nocturne.exe` e renomeie `nocturne.exe.orig` para `nocturne.exe`. Para voltar só ao renderizador original (DirectX 7), troque `rendererDLLPath=tridx9.dll` por `rendererDLLPath=tridx7.dll` em `system\nocturne.ini` e use uma resolução de até 1024 linhas.
+**Para desfazer:** sons de armas: `NocturneFix.exe --som-original`. Exe: apague o `nocturne.exe` e renomeie `nocturne.exe.orig` para `nocturne.exe`. Para voltar só ao renderizador original (DirectX 7), troque `rendererDLLPath=tridx9.dll` por `rendererDLLPath=tridx7.dll` em `system\nocturne.ini` e use uma resolução de até 1024 linhas.
 
 Se algo der errado no 3D, o `tridx9.dll` grava um log em `tridx9.log` na pasta do jogo.
 
@@ -102,9 +122,10 @@ O mesmo `NocturneFix.exe` reconhece os executáveis dos três volumes (pelo SHA-
 | Menu de resolução até 1280×960 | texto com a resolução real e opções de 640×480 a 1920×1200 (filtradas pelo desktop) |
 | Fechar a janela (Alt+F4/X) deixava o jogo rodando invisível | fechar a janela encerra o jogo |
 | Crash ("ABNORMAL TERMINATION") ao repetir uma fala antes de ela acabar (ex.: clicar várias vezes na banheira com o Doc Holliday, Vol. I) | bug original do som corrigido: o jogo só libera o canal que terminou |
+| Tiros abafados e sem peso | [sons de armas remasterizados](#sons-de-armas) (`SOUND.POD` nos Vol. I e III, `HH_SOUNDS.POD` no Vol. II) |
 
 Uso: copie o `NocturneFix.exe` para a pasta do volume (onde está o `nocturne.exe`, o `blairwitch2.exe` ou o `bw3.exe`) e rode, como no Nocturne. Os exes suportados são os do **LGU Repack by Bladez1992 (Volumes I thru III)**, versão inglesa (Vol. I `c30b8ba3…`, Vol. II `2b7d2c49…`, Vol. III `a4f181f2…`; hashes completos em [Requisitos](#requisitos)).
-Para desfazer: volte o exe e o `tridx7.dll` pelos arquivos `.orig`.
+Para desfazer: volte o exe e o `tridx7.dll` pelos arquivos `.orig`; os sons, com `NocturneFix.exe --som-original`.
 
 O renderizador é instalado com o nome `tridx7.dll` porque o jogo regrava `rendererDLLPath=tridx7.dll` ao sair das opções. Testado só no Linux/Wine (driver Wayland).
 
@@ -154,6 +175,7 @@ Nada usa runtime C: tudo chama a API Win32 e o Direct3D 9 diretamente.
 
 - [`src/fix/nocturnefix.c`](src/fix/nocturnefix.c): o patcher (embute o `tridx9.dll` e os deltas do patch oficial).
 - [`src/fix/patchdata.h`](src/fix/patchdata.h): os bytes alterados no exe (v1.0 e v1.00.52) e os hashes, gerado por `tools/gen_patchdata.py`.
+- [`src/fix/gunfx.h`](src/fix/gunfx.h): remaster dos sons de armas (reamostragem, EQ, excitador, compressor, convolução por FFT, sem libm) e a alteração reversível do `.POD`. Testável no Linux com [`tools/gunfx_cli.c`](tools/gunfx_cli.c); [`tools/gunfx_ref.sh`](tools/gunfx_ref.sh) é a referência em ffmpeg usada na calibração.
 - [`src/tridx9/tridx9.c`](src/tridx9/tridx9.c): o renderizador Direct3D 9 (mesma interface `APIDLL*` do original).
 - [`src/asm/`](src/asm): código em assembly x86 injetado no exe (limitador de FPS, menu de resolução).
 - [`tools/patch_nocturne.py`](tools/patch_nocturne.py): versão de referência do patch em Python (as duas versões do exe); `tools/mkcaves.py` monta as caves de `src/asm/` por versão.
@@ -185,6 +207,8 @@ Projeto de fã, sem relação com a Terminal Reality, a Gathering of Developers 
 **Supported executables:** the fix was developed and tested **only** with the original English CD `nocturne.exe` (v1.0 or official patch 1.00.52) and, for **Blair Witch**, the executables from the **LGU Repack by Bladez1992 (Volumes I thru III)**, English (SHA-256 `c30b8ba3…` / `2b7d2c49…` / `a4f181f2…`, full hashes in the Portuguese section). The patcher checks SHA-256 first; any other executable (other languages, cracked/no-CD, other revisions or repacks) is refused without changing anything. There are no plans to test every executable out there.
 
 **Blair Witch Volume I, II and III** (same engine, English versions) are supported since 1.6: put `NocturneFix.exe` in the volume's folder and run it. It patches the exe (8-bit crash, timer/slow loads, 60 FPS limiter, resolution menu up to 1920×1200, closing the window now quits instead of leaving the game running invisibly, no crash when a voice line is replayed before it ends) and installs a Blair Witch build of the Direct3D 9 renderer **as `tridx7.dll`** (the game rewrites `rendererDLLPath` to `tridx7.dll`), which also fixes black characters under Wine. Originals are kept as `.orig`. Tested on Linux/Wine only.
+
+**Remastered weapon sounds (1.7)** in all four games: the 22 kHz mono gunshots get a synthesized low-end punch, a restored crack (harmonic exciter, saturation, compression) and a ~2.5 s environment tail (convolution), at 48 kHz, level-matched and still mono for 3D positioning. Nothing is shipped: the patcher processes the WAVs already in your game's `.POD`, appends the new ones to the end of the file and repoints only the table entries. `NocturneFix.exe --som-original` restores the original table (kept in `*.POD.nfsom`) and truncates the file back.
 
 Running a newer `NocturneFix.exe` over an older install upgrades it automatically (including to 1.00.52). The renderer also recovers from Direct3D 9 device loss (alt-tab) and keeps CPU usage on par with the original renderer.
 

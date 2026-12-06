@@ -21,6 +21,9 @@
  * 8 bits, timer, 60 FPS, menu de resolução até 1920x1200, fechar a janela encerra o jogo, crash de som em falas
  * repetidas) + tridx9 variante BW
  * instalado como tridx7.dll (o jogo regrava rendererDLLPath ao sair das opções) + ini do volume.
+ *
+ * Nos quatro jogos: sons de armas remasterizados (gunfx.h) a partir dos WAVs do próprio .POD, anexados no fim
+ * do arquivo; "NocturneFix --som-original" desfaz (tabela original guardada em <pod>.nfsom).
  */
 typedef unsigned char u8; typedef unsigned int u32; typedef unsigned long long u64;
 typedef void *HANDLE; typedef int BOOL; typedef unsigned long DWORD;
@@ -53,6 +56,8 @@ DECL DWORD SizeofResource(HANDLE, HANDLE);
 DECL BOOL DeleteFileA(const char *);
 DECL BOOL MoveFileA(const char *, const char *);
 DECL BOOL VirtualFree(void *, unsigned long, DWORD);
+DECL DWORD SetFilePointer(HANDLE, long, long *, DWORD);
+DECL BOOL SetEndOfFile(HANDLE);
 DECL DWORD GetFullPathNameA(const char *, DWORD, char *, char **);
 DECL int MultiByteToWideChar(u32, DWORD, const char *, int, unsigned short *, int);
 DECL int WideCharToMultiByte(u32, DWORD, const unsigned short *, int, char *, int, const char *, BOOL *);
@@ -282,10 +287,56 @@ static int apply_official(const char *dir, int skip_exe) {
     return exe_ok;
 }
 
+/* ---------- sons de armas remasterizados (gunfx.h) ---------- */
+static void *gfx_alloc(u32 n) { return VirtualAlloc(0, n ? n : 1, 0x3000, 4); }
+static void gfx_free(void *p_) { VirtualFree(p_, 0, 0x8000); }
+static int gfx_rd(void *h, u32 off, void *b, u32 n) { DWORD r; return SetFilePointer(h, (long)off, 0, 0) == off && ReadFile(h, b, n, &r, 0) && r == n; }
+static int gfx_wr(void *h, u32 off, const void *b, u32 n) { DWORD w; return SetFilePointer(h, (long)off, 0, 0) == off && WriteFile(h, b, n, &w, 0) && w == n; }
+static u32 gfx_size(void *h) { return GetFileSize(h, 0); }
+static int gfx_trunc(void *h, u32 n) { return SetFilePointer(h, (long)n, 0, 0) == n && SetEndOfFile(h); }
+static u8 *gfx_readfile(const char *p_, u32 *n) { return read_all(p_, n); }
+static int gfx_writefile(const char *p_, const void *b, u32 n) { return write_all(p_, b, n); }
+static void gfx_delete(const char *p_) { DeleteFileA(p_); }
+#include "gunfx.h"
+
+/* opção de linha de comando --som-original: desfaz os sons novos */
+static int som_original(void) {
+    const char *c = GetCommandLineA(), *k = "--som-original"; unsigned i;
+    for (; *c; c++) { for (i = 0; k[i] && c[i] == k[i]; i++) {} if (!k[i]) return 1; }
+    return 0;
+}
+static void sons_armas(const char *dir, const char *pod) {
+    static char path[700], side[720]; HANDLE f; int r, falhas, rest = som_original(); char num[12];
+    scpy(path, dir); scat(path, pod); scpy(side, path); scat(side, ".nfsom");
+    if (!exists(path)) { p("[!]  "); p(pod); p(" não encontrado: sons de armas mantidos.\r\n"); return; }
+    f = CreateFileA(path, 0xC0000000 /*GENERIC_READ|WRITE*/, 1, 0, 3 /*OPEN_EXISTING*/, 0, 0);
+    if (f == INVALID_HANDLE) { p("[!]  Não consegui abrir o "); p(pod); p(" (jogo aberto?): sons de armas não alterados.\r\n"); return; }
+    if (!rest) p("[..] Remasterizando os sons de armas (impacto grave, estalo, cauda de ambiente)...\r\n");
+    r = gx_pod(f, side, rest, &falhas);
+    CloseHandle(f);
+    if (r == -1) { p("[!]  "); p(pod); p(" em formato desconhecido: sons mantidos.\r\n"); return; }
+    if (r == -2) { p("[!]  Erro de leitura/escrita no "); p(pod); p(": sons mantidos como estavam.\r\n"); return; }
+    if (r == -3) { p("[!]  Sem memória para os sons de armas: mantidos.\r\n"); return; }
+    if (rest) { p("[ok] Sons de armas originais restaurados ("); p(pod); p(").\r\n"); return; }
+    utoa((unsigned)r, num);
+    p("[ok] Sons de armas remasterizados: "); p(num); p(" em "); p(pod);
+    if (falhas) { utoa((unsigned)falhas, num); p(" ("); p(num); p(" ignorados)"); }
+    p(". Para voltar aos originais: NocturneFix --som-original\r\n");
+}
+
+/* desfaz os sons novos sem mensagens (antes de conferir o SOUND.POD do patch oficial por SHA-256) */
+static void sons_restaurar(const char *dir, const char *pod) {
+    static char path[700], side[720]; HANDLE f; int falhas;
+    scpy(path, dir); scat(path, pod); scpy(side, path); scat(side, ".nfsom");
+    if (!exists(side) || (f = CreateFileA(path, 0xC0000000, 1, 0, 3, 0, 0)) == INVALID_HANDLE) return;
+    gx_pod(f, side, 1, &falhas); CloseHandle(f);
+}
+
 /* ---------- Blair Witch Vol. I-III ---------- */
 static const char *const BWNOME[3] = { "Blair Witch Volume I - Rustin Parr", "Blair Witch Volume II - The Legend of Coffin Rock",
                                        "Blair Witch Volume III - The Elly Kedward Tale" };
 static const char *const BWINI[3] = { "nocturne.ini", "nocturne.ini", "bw3.ini" };
+static const char *const BWPOD[3] = { "SOUND.POD", "HH_SOUNDS.POD", "SOUND.POD" };
 /* procura o exe no pacote do BW (recurso 102): índice do volume, *st 0 = original, 1 = já corrigido; -1 se não é BW */
 static int bw_which(const u8 *b, u32 n, int *st, const u8 **ent) {
     HANDLE r = FindResourceA(0, (const char *)102, (const char *)10 /*RT_RCDATA*/);
@@ -329,6 +380,7 @@ static void bw_fix(const char *path, const u8 *b, u32 n, int k, int st, const u8
     WritePrivateProfileStringA("Graphics", "gameBPP", "32", ini);
     WritePrivateProfileStringA("Graphics", "firstTimeFlag", "0", ini);
     p("[ok] "); p(BWINI[k]); p(": Direct3D 9, "); p(wx); p("x"); p(hy); p(" - mude em Options > Graphic options\r\n");
+    sons_armas(dir, BWPOD[k]);
     configure_wine();
     p("\r\nPronto! Para desfazer, volte o exe e o tridx7.dll pelos arquivos .orig.\r\n"
       "Done! To undo, restore the exe and tridx7.dll from the .orig files.\r\n");
@@ -354,8 +406,8 @@ static void fail_write(void) {
 void mainCRTStartup(void) {
     static char path[600], bak[620], v10[620], dir[600]; u8 *b, *o; u32 n, on, i; int v, st, ov, ost;
     out = GetStdHandle((DWORD)-11); SetConsoleOutputCP(65001);
-    p("NocturneFix 1.6.3 - Nocturne (1999) + Blair Witch Vol. I-III (2000)\r\n"
-      "  patch oficial 1.00.52 | crash 8 bits | timer/loadings | 60 FPS | Direct3D 9 até 1920x1200\r\n\r\n");
+    p("NocturneFix 1.7 - Nocturne (1999) + Blair Witch Vol. I-III (2000)\r\n"
+      "  patch oficial 1.00.52 | crash 8 bits | timer/loadings | 60 FPS | Direct3D 9 até 1920x1200 | sons de armas\r\n\r\n");
 
     if (!locate(path)) { p("[x] nocturne.exe não encontrado / not found.\r\n"); pause_exit(1); }
     { static char full[600]; if (GetFullPathNameA(path, sizeof full, full, 0)) scpy(path, full); }
@@ -369,6 +421,7 @@ void mainCRTStartup(void) {
             p("[i]  Usando o backup .orig\r\n"); bw_fix(path, o, on, bk, 0, be);
         }
     }
+    sons_restaurar(dir, "SOUND.POD");
     v = which(b, n, &st);
     /* desconhecido: tenta o backup original */
     if (v < 0 && exists(bak) && (o = read_all(bak, &on)) && (ov = which(o, on, &ost)) >= 0) {
@@ -415,6 +468,7 @@ void mainCRTStartup(void) {
         p("[ok] Correções aplicadas no exe "); p(V->nome); p(". Backup: "); pa(bak); p("\r\n");
     }
     configure_ini(path);
+    sons_armas(dir, "SOUND.POD");
     configure_wine();
     p("\r\nPronto! Para desfazer, troque nocturne.exe por nocturne.exe.orig.\r\n"
       "Done! To undo, replace nocturne.exe with nocturne.exe.orig.\r\n");
