@@ -41,6 +41,7 @@ fe37c211807f46a5cd4c29ccf125578c4a49b0828091c4fc0de0a90e1debe8ef  dsound.dll
 SHA
 cp "$DSOAL/dsound.dll" "$DSOAL/dsoal-aldrv.dll" fix/
 cp ../licenses/DSOAL-LICENCAS.txt fix/
+grep -hv "^#" ../tools/reverb_*.txt > fix/reverb.txt
 cp "$V52DELTA" fix/v52delta.bin
 cp "$BWDELTA" fix/bwdelta.bin
 

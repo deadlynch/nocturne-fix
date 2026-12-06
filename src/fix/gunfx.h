@@ -426,12 +426,63 @@ static u8 *gx_process(const u8 *w, u32 wn, int cat, u32 *outn) {
     return o;
 }
 
+/* ---------- reverb por câmera (arquivos .SET) ----------
+   Cada câmera fixa tem uma linha "reverbPreset" (índice EAX 1.0 de 0 a 26) no .SET do cenário; o jogo troca o reverb
+   ao trocar de câmera, mas só 61 das 1534 câmeras do Nocturne tinham um valor. A tabela (recurso, tools/reverb_*.txt)
+   traz "JOGO,CENARIO,camera,preset" escolhidos olhando o fundo de cada câmera; só câmeras com 0 são alteradas. */
+static const char *gx_rvtab; static u32 gx_rvn; static char gx_jogo; static int gx_nset;
+static int gx_ieq(const u8 *a, const u8 *b, u32 n) { u32 i; for (i = 0; i < n; i++) { u8 x = a[i], y = b[i]; if (x >= 'a' && x <= 'z') x -= 32; if (y >= 'a' && y <= 'z') y -= 32; if (x != y) return 0; } return 1; }
+/* procura "J,SET,cam," na tabela; devolve o preset ou -1 */
+static int gx_rvfind(const u8 *set, u32 sl, const u8 *cam, u32 cl) {
+    const u8 *t = (const u8 *)gx_rvtab, *e = t + gx_rvn;
+    while (t < e) {
+        const u8 *l = t; while (t < e && *t != '\n') t++;
+        if (t - l > sl + cl + 4 && l[0] == (u8)gx_jogo && l[1] == ',' && gx_ieq(l + 2, set, sl) && l[2 + sl] == ','
+            && gx_ieq(l + 3 + sl, cam, cl) && l[3 + sl + cl] == ',') {
+            const u8 *q = l + 4 + sl + cl; int v = 0;
+            while (q < t && *q >= '0' && *q <= '9') v = v * 10 + (*q++ - '0');
+            return v <= 26 ? v : -1;
+        }
+        t++;
+    }
+    return -1;
+}
+/* reescreve o .SET; 0 se nada mudou */
+static u8 *gx_reverb(const u8 *b, u32 n, const u8 *set, u32 sl, u32 *on, int *mud) {
+    u8 *o = gfx_alloc(n + 4096), *w = o; const u8 *p = b, *e = b + n, *cam = 0; u32 cl = 0; int prox = 0, nomecam = 0;
+    *mud = 0;
+    if (!o) return 0;
+    while (p < e) {
+        const u8 *l = p, *f; u32 ll; while (p < e && *p != '\n') p++;
+        f = p; while (f > l && (f[-1] == '\r' || f[-1] == ' ')) f--;
+        ll = (u32)(f - l);
+        if (nomecam) { cam = l; cl = ll; nomecam = 0; }
+        if (prox && cam && ll == 1 && l[0] == '0' && (u32)(w - o) + 8 < n + 4096) {
+            int v = gx_rvfind(set, sl, cam, cl);
+            if (v > 0) {
+                if (v >= 10) *w++ = (u8)('0' + v / 10);
+                *w++ = (u8)('0' + v % 10);
+                memcpy(w, f, (u32)(p - f)); w += p - f;   /* mantém \r */
+                if (p < e) *w++ = *p++;
+                (*mud)++; prox = 0; continue;
+            }
+        }
+        prox = ll == 12 && meq(l, (const u8 *)"reverbPreset", 12);
+        if (ll >= 14 && meq(l, (const u8 *)"-- camera name", 14)) nomecam = 1;
+        if ((u32)(w - o) + (p - l) + 1 > n + 4096) { gfx_free(o); return 0; }
+        memcpy(w, l, (u32)(p - l)); w += p - l;
+        if (p < e) *w++ = *p++;
+    }
+    if (!*mud) { gfx_free(o); return 0; }
+    *on = (u32)(w - o); return o;
+}
+
 /* ---------- .POD (POD2): aplicar / desfazer ---------- */
 /* resultado: >=0 sons trocados; -1 não é POD2; -2 erro de leitura/escrita; -3 sem memória */
-static int gx_pod(void *h, const char *side, int restore_only, int *falhas) {
+static int gx_pod(void *h, const char *side, int restore_only, int *falhas, int *cams) {
     u8 hdr[96], *tab, *orig = 0, *nt = 0, *str = 0, *sc; u32 n, tn, sz, sn, i, maxno = 0, scn, cur, osz;
     int troc = 0;
-    *falhas = 0;
+    *falhas = 0; *cams = 0; gx_nset = 0;
     if (!gfx_rd(h, 0, hdr, 96) || !meq(hdr, (const u8 *)"POD2", 4)) return -1;
     memcpy(&n, hdr + 88, 4);
     if (n == 0 || n > 200000) return -1;
@@ -466,13 +517,30 @@ static int gx_pod(void *h, const char *side, int restore_only, int *falhas) {
         memcpy(&no, tab + i * 20, 4); memcpy(&esz, tab + i * 20 + 4, 4); memcpy(&eoff, tab + i * 20 + 8, 4);
         if (no >= sn) continue;
         { u32 e = no; while (e < sn && str[e]) e++; if (e >= sn) continue; }
-        if (!(cat = gx_cat((const char *)str + no))) continue;
+        {   /* .SET de cenário com tabela de reverb? */
+            const u8 *nm = str + no, *b = nm, *q;
+            for (q = nm; *q; q++) if (*q == '\\' || *q == '/') b = q + 1;
+            cat = 0;
+            if (gx_rvtab && q - b > 4 && gx_ieq(q - 4, (const u8 *)".SET", 4)) cat = -1;
+            else if (!(cat = gx_cat((const char *)nm))) continue;
+            if (cat == -1) {
+                int mud; u8 *w;
+                if (esz == 0 || esz > 16u << 20 || eoff > sz || esz > sz - eoff || !(w = gfx_alloc(esz))) { (*falhas)++; continue; }
+                if (!gfx_rd(h, eoff, w, esz)) { gfx_free(w); (*falhas)++; continue; }
+                o = gx_reverb(w, esz, b, (u32)(q - b - 4), &on, &mud);
+                gfx_free(w);
+                if (!o) continue;
+                *cams += mud; gx_nset++;
+                goto grava;
+            }
+        }
         if (esz == 0 || esz > 64u << 20 || eoff > sz || esz > sz - eoff) { (*falhas)++; continue; }
         if (!(w = gfx_alloc(esz))) { (*falhas)++; continue; }
         if (!gfx_rd(h, eoff, w, esz)) { gfx_free(w); (*falhas)++; continue; }
         o = gx_process(w, esz, cat, &on);
         gfx_free(w);
         if (!o) { (*falhas)++; continue; }
+    grava:
         if (troc == 0 && !gfx_writefile(side, sc, 12 + 2 * tn)) { gfx_free(o); troc = -2; break; }   /* 1º som: a tabela nova é gravada no fim */
         if (!gfx_wr(h, cur, o, on)) { gfx_free(o); troc = -2; break; }
         memcpy(nt + i * 20 + 4, &on, 4); memcpy(nt + i * 20 + 8, &cur, 4);

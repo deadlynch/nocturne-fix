@@ -17,3 +17,4 @@ nocturne.exe*
 __pycache__/
 # DSOAL (binários de terceiros, entram no build por src/dsoal)
 src/fix/DSOAL-LICENCAS.txt
+src/fix/reverb.txt

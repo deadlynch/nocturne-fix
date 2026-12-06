@@ -8,7 +8,7 @@ Um único executável (`NocturneFix.exe`, ~3 MB) que **atualiza o jogo para a v1
 
 ## Novidades
 
-- **1.8** — **som 3D centrado no personagem** (Nocturne e Blair Witch I–III): o jogo punha o "ouvido" na câmera fixa, então sons ao lado do Stranger soavam longe e pulavam a cada troca de câmera; agora o ouvinte fica no herói, com a orientação da câmera (esquerda/direita seguem a tela). Também: Blair Witch III: o bacamarte e a pistola de pederneira não deixam mais um "chiado" depois do disparo. Nocturne: **Alt+F4 / fechar a janela** não faz mais o jogo falhar ao sair.
+- **1.8** — **reverb de ambiente em todo o Nocturne** (cada câmera com a acústica do lugar: sala, corredor, caverna, galpão, rua, floresta) e **som 3D centrado no personagem** (Nocturne e Blair Witch I–III): o jogo punha o "ouvido" na câmera fixa, então sons ao lado do Stranger soavam longe e pulavam a cada troca de câmera; agora o ouvinte fica no herói, com a orientação da câmera (esquerda/direita seguem a tela). Também: Blair Witch III: o bacamarte e a pistola de pederneira não deixam mais um "chiado" depois do disparo. Nocturne: **Alt+F4 / fechar a janela** não faz mais o jogo falhar ao sair.
 - **1.7.1** — (não publicada; incluída na 1.8) Blair Witch III: o bacamarte e a pistola de pederneira não deixam mais um "chiado" depois do disparo (gravações já brilhantes recebem realce leve). Nocturne: **Alt+F4 / fechar a janela** não faz mais o jogo falhar ao sair.
 - **1.7** — **som renovado** nos quatro jogos: **sons de armas remasterizados** (impacto grave, estalo mais nítido, cauda de ambiente), processados na hora a partir dos sons do seu próprio jogo, e **áudio moderno com DSOAL + OpenAL Soft** (DirectSound3D/EAX, 48 kHz, som 3D para fone com `--fone`). Veja [Som](#sons-de-armas). `NocturneFix --som-original` volta tudo ao original.
 - **1.6.3** — corrige um bug do próprio fix: depois de **~30 minutos de jogo** o relógio do jogo parava e o jogo "congelava" (por exemplo, ao fechar o menu de pausa). Atualize se você usa qualquer versão anterior com a correção de carregamentos.
@@ -50,6 +50,21 @@ Os disparos originais são gravações mono de 22 kHz de 1999, abafadas e sem pe
 | Blair Witch III | flintlock, blunderbuss, cajados (fogo, raio, sagrado, queimar), explosões, tempestade (13) |
 
 Nenhum som vem dentro do patcher: tudo é calculado a partir dos arquivos do seu jogo (leva poucos segundos). Os sons novos são **anexados no fim do `.POD`** e só as entradas da tabela apontam para eles; os dados originais continuam no arquivo. **Para voltar aos sons originais:** `NocturneFix.exe --som-original` (restaura a tabela, guardada em `SOUND.POD.nfsom`/`HH_SOUNDS.POD.nfsom`, e devolve o `.POD` ao tamanho original). Com o jogo aberto o `.POD` fica bloqueado e os sons não são alterados: feche o jogo e rode de novo.
+
+### Reverb por cenário
+
+O motor do jogo já troca o reverb (EAX 1.0) a cada câmera, conforme o arquivo `.set` de cada cenário, mas no Nocturne os designers só preencheram **61 das 1.534 câmeras** (salão da mansão, corredor do castelo, cavernas da mina e do templo); no resto o reverb ficava desligado. O NocturneFix preenche as outras 1.473 com o preset que combina com o lugar, escolhido olhando o fundo pré-renderizado de cada câmera:
+
+| Cenário | Presets |
+|---|---|
+| Mina, templo | caverna |
+| Fábricas, armazém | galpão (hangar) |
+| Cidade (Hamburg), cemitério | exterior aberto; interiores como sala |
+| Chicago | becos e ruas; interiores e escadarias |
+| Floresta | floresta, desfiladeiro, cabanas |
+| Castelo, mansão, teatro, QG | salas de pedra, corredores, salões, auditório, quartos |
+
+As 61 câmeras definidas pelos designers ficam como estão. A tabela está em [`tools/reverb_noc.txt`](tools/reverb_noc.txt); a alteração usa o mesmo mecanismo reversível dos sons de armas (`--som-original` desfaz). O reverb precisa do DSOAL (instalado pelo fix).
 
 ### Áudio moderno (DSOAL)
 
@@ -230,6 +245,8 @@ Projeto de fã, sem relação com a Terminal Reality, a Gathering of Developers 
 **Blair Witch Volume I, II and III** (same engine, English versions) are supported since 1.6: put `NocturneFix.exe` in the volume's folder and run it. It patches the exe (8-bit crash, timer/slow loads, 60 FPS limiter, resolution menu up to 1920×1200, closing the window now quits instead of leaving the game running invisibly, no crash when a voice line is replayed before it ends) and installs a Blair Witch build of the Direct3D 9 renderer **as `tridx7.dll`** (the game rewrites `rendererDLLPath` to `tridx7.dll`), which also fixes black characters under Wine. Originals are kept as `.orig`. Tested on Linux/Wine only.
 
 **Remastered weapon sounds (1.7)** in all four games: the 22 kHz mono gunshots get a synthesized low-end punch, a restored crack (harmonic exciter, saturation, compression) and a ~2.5 s environment tail (convolution), at 48 kHz, level-matched and still mono for 3D positioning. Nothing is shipped: the patcher processes the WAVs already in your game's `.POD`, appends the new ones to the end of the file and repoints only the table entries. `NocturneFix.exe --som-original` restores the original table (kept in `*.POD.nfsom`) and truncates the file back.
+
+**Per-scene reverb (1.8):** the engine switches the EAX reverb on every camera cut from the scene's `.set` file, but the designers only filled 61 of Nocturne's 1,534 cameras. The patcher fills the other 1,473 with a matching preset (room, corridor, cave, hangar, street, forest...), chosen from each camera's pre-rendered background ([`tools/reverb_noc.txt`](tools/reverb_noc.txt)); reversible with `--som-original`.
 
 **Modern audio (1.7):** installs unmodified [DSOAL](https://github.com/kcat/dsoal) builds (DirectSound3D/EAX on top of OpenAL Soft, LGPL; commit `7ce0fbd`, OpenAL Soft 1.25.2 `f9745d281`; licenses and source links in `DSOAL-LICENCAS.txt`): 48 kHz output with `bsinc24` resampling, the game's hardware audio path enabled in its ini, and on Wine an `AppDefaults` `dsound=native,builtin` override. Playing on headphones? Run `NocturneFix.exe --fone` for HRTF (binaural 3D sound); `--caixas` turns it off. `--som-original` removes it all.
 

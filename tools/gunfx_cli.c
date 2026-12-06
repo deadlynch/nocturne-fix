@@ -3,6 +3,7 @@
  *   ./gunfx wav <cat 1-5> entrada.wav saida.wav     processa um WAV (1 arma, 2 leve, 3 loop, 4 corpo, 5 mecânica)
  *   ./gunfx pod ARQUIVO.POD                        aplica no .POD (desfazer: ARQUIVO.POD.nfsom)
  *   ./gunfx restore ARQUIVO.POD                    desfaz
+ *   REVERB=tools/reverb_noc.txt JOGO=N ./gunfx pod X.POD   também aplica os presets de reverb nos .SET
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -33,12 +34,13 @@ int main(int c, char **v) {
         if (!w || !(o = gx_process(w, n, atoi(v[2]), &on))) { fprintf(stderr, "falhou\n"); return 1; }
         gfx_writefile(v[4], o, on);
     } else if (c == 3 && (!strcmp(v[1], "pod") || !strcmp(v[1], "restore"))) {
-        char side[4096]; int falhas, r; FILE *f = fopen(v[2], "r+b");
+        char side[4096]; int falhas, r, cams; u32 rn = 0; char *rt = getenv("REVERB") ? (char *)gfx_readfile(getenv("REVERB"), &rn) : 0; FILE *f = fopen(v[2], "r+b");
         if (!f) { perror(v[2]); return 1; }
         snprintf(side, sizeof side, "%s.nfsom", v[2]);
-        r = gx_pod(f, side, v[1][0] == 'r', &falhas);
+        if (rt) { gx_rvtab = rt; gx_rvn = rn; gx_jogo = getenv("JOGO") ? getenv("JOGO")[0] : 'N'; }
+        r = gx_pod(f, side, v[1][0] == 'r', &falhas, &cams);
         fclose(f);
-        printf("resultado %d, falhas %d\n", r, falhas);
+        printf("resultado %d (cenários %d, câmeras %d), falhas %d\n", r, gx_nset, cams, falhas);
         if (r < 0) return 1;
     } else { fprintf(stderr, "uso: gunfx wav <cat> in out | pod ARQ | restore ARQ\n"); return 2; }
     fprintf(stderr, "%.2f s\n", (double)(clock() - t0) / CLOCKS_PER_SEC);

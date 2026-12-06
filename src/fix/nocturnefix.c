@@ -62,6 +62,10 @@ DECL BOOL MoveFileA(const char *, const char *);
 DECL BOOL VirtualFree(void *, unsigned long, DWORD);
 DECL DWORD SetFilePointer(HANDLE, long, long *, DWORD);
 DECL BOOL SetEndOfFile(HANDLE);
+typedef struct { DWORD attr, t[6], szh, szl, r0, r1; char name[260], alt[14]; } FINDDATA;
+DECL HANDLE FindFirstFileA(const char *, FINDDATA *);
+DECL BOOL FindNextFileA(HANDLE, FINDDATA *);
+DECL BOOL FindClose(HANDLE);
 DECL DWORD GetPrivateProfileStringA(const char *, const char *, const char *, char *, DWORD, const char *);
 DECL DWORD GetFullPathNameA(const char *, DWORD, char *, char **);
 DECL int MultiByteToWideChar(u32, DWORD, const char *, int, unsigned short *, int);
@@ -314,31 +318,38 @@ static int contains(const u8 *b, u32 n, const char *k) {
 }
 static int has_arg(const char *k) { const char *c = GetCommandLineA(); return contains((const u8 *)c, slen(c), k); }
 static int som_original(void) { return has_arg("--som-original"); }
-static void sons_armas(const char *dir, const char *pod) {
-    static char path[700], side[720]; HANDLE f; int r, falhas, rest = som_original(); char num[12];
-    scpy(path, dir); scat(path, pod); scpy(side, path); scat(side, ".nfsom");
-    if (!exists(path)) { p("[!]  "); p(pod); p(" não encontrado: sons de armas mantidos.\r\n"); return; }
-    f = CreateFileA(path, 0xC0000000 /*GENERIC_READ|WRITE*/, 1, 0, 3 /*OPEN_EXISTING*/, 0, 0);
-    if (f == INVALID_HANDLE) { p("[!]  Não consegui abrir o "); p(pod); p(" (jogo aberto?): sons de armas não alterados.\r\n"); return; }
-    if (!rest) p("[..] Remasterizando os sons de armas (impacto grave, estalo, cauda de ambiente)...\r\n");
-    r = gx_pod(f, side, rest, &falhas);
-    CloseHandle(f);
-    if (r == -1) { p("[!]  "); p(pod); p(" em formato desconhecido: sons mantidos.\r\n"); return; }
-    if (r == -2) { p("[!]  Erro de leitura/escrita no "); p(pod); p(": sons mantidos como estavam.\r\n"); return; }
-    if (r == -3) { p("[!]  Sem memória para os sons de armas: mantidos.\r\n"); return; }
-    if (rest) { p("[ok] Sons de armas originais restaurados ("); p(pod); p(").\r\n"); return; }
-    utoa((unsigned)r, num);
-    p("[ok] Sons de armas remasterizados: "); p(num); p(" em "); p(pod);
+/* sons de armas + reverb por câmera em todos os .POD da pasta (mesmo mecanismo reversível: <pod>.nfsom).
+   jogo: 'N' Nocturne, '1'..'3' Blair Witch (seleciona as linhas da tabela de reverb, recurso 106). silencioso: só desfaz. */
+static const u8 *res_get(int id, u32 *n);
+static void pods_todos(const char *dir, char jogo, int silencioso) {
+    static char pat[700], path[700], side[720]; FINDDATA fd; HANDLE fh, f; char num[12];
+    int rest = silencioso || som_original(), armas = 0, cens = 0, cams = 0, falhas = 0, erros = 0, abertos = 0;
+    u32 rn = 0; const u8 *rt = res_get(106, &rn);
+    gx_rvtab = (const char *)rt; gx_rvn = rt ? rn : 0; gx_jogo = jogo;
+    scpy(pat, dir); scat(pat, "*.pod");
+    if ((fh = FindFirstFileA(pat, &fd)) == INVALID_HANDLE) { if (!silencioso) p("[!]  Nenhum .POD na pasta do jogo: som mantido.\r\n"); return; }
+    if (!rest) p("[..] Sons de armas (impacto, estalo, cauda) e reverb por cenário...\r\n");
+    do {
+        int r, fa, ca;
+        if (fd.attr & 0x10) continue;
+        scpy(path, dir); scat(path, fd.name); scpy(side, path); scat(side, ".nfsom");
+        if (silencioso && !exists(side)) continue;
+        f = CreateFileA(path, 0xC0000000 /*GENERIC_READ|WRITE*/, 1, 0, 3 /*OPEN_EXISTING*/, 0, 0);
+        if (f == INVALID_HANDLE) { abertos++; continue; }
+        r = gx_pod(f, side, rest, &fa, &ca);
+        CloseHandle(f);
+        if (r == -2 || r == -3) erros++;
+        else if (r > 0) { armas += r - gx_nset; cens += gx_nset; cams += ca; falhas += fa; }
+    } while (FindNextFileA(fh, &fd));
+    FindClose(fh);
+    if (silencioso) return;
+    if (abertos) p("[!]  Alguns .POD estão em uso (jogo aberto?): feche o jogo e rode de novo.\r\n");
+    if (erros) p("[!]  Erro de leitura/escrita em algum .POD: esses arquivos ficaram como estavam.\r\n");
+    if (rest) { p("[ok] Sons de armas e reverb originais restaurados.\r\n"); return; }
+    utoa((unsigned)armas, num); p("[ok] Sons de armas remasterizados: "); p(num);
     if (falhas) { utoa((unsigned)falhas, num); p(" ("); p(num); p(" ignorados)"); }
-    p(". Para voltar aos originais: NocturneFix --som-original\r\n");
-}
-
-/* desfaz os sons novos sem mensagens (antes de conferir o SOUND.POD do patch oficial por SHA-256) */
-static void sons_restaurar(const char *dir, const char *pod) {
-    static char path[700], side[720]; HANDLE f; int falhas;
-    scpy(path, dir); scat(path, pod); scpy(side, path); scat(side, ".nfsom");
-    if (!exists(side) || (f = CreateFileA(path, 0xC0000000, 1, 0, 3, 0, 0)) == INVALID_HANDLE) return;
-    gx_pod(f, side, 1, &falhas); CloseHandle(f);
+    utoa((unsigned)cams, num); p(". Reverb: "); p(num); p(" câmeras em ");
+    utoa((unsigned)cens, num); p(num); p(" cenários. Para voltar: NocturneFix --som-original\r\n");
 }
 
 /* ---------- áudio moderno: DSOAL + OpenAL Soft (recursos 103/104; licenças 105) ----------
@@ -415,7 +426,6 @@ static void audio_dsoal(const char *dir, const char *exe_path, const char *ini, 
 static const char *const BWNOME[3] = { "Blair Witch Volume I - Rustin Parr", "Blair Witch Volume II - The Legend of Coffin Rock",
                                        "Blair Witch Volume III - The Elly Kedward Tale" };
 static const char *const BWINI[3] = { "nocturne.ini", "nocturne.ini", "bw3.ini" };
-static const char *const BWPOD[3] = { "SOUND.POD", "HH_SOUNDS.POD", "SOUND.POD" };
 /* procura o exe no pacote do BW (recurso 102): índice do volume, *st 0 = original, 1 = já corrigido; -1 se não é BW */
 static int bw_which(const u8 *b, u32 n, int *st, const u8 **ent) {
     HANDLE r = FindResourceA(0, (const char *)102, (const char *)10 /*RT_RCDATA*/);
@@ -459,7 +469,7 @@ static void bw_fix(const char *path, const u8 *b, u32 n, int k, int st, const u8
     WritePrivateProfileStringA("Graphics", "gameBPP", "32", ini);
     WritePrivateProfileStringA("Graphics", "firstTimeFlag", "0", ini);
     p("[ok] "); p(BWINI[k]); p(": Direct3D 9, "); p(wx); p("x"); p(hy); p(" - mude em Options > Graphic options\r\n");
-    sons_armas(dir, BWPOD[k]);
+    pods_todos(dir, (char)('1' + k), 0);
     audio_dsoal(dir, path, ini, k == 2);
     configure_wine();
     p("\r\nPronto! Para desfazer, volte o exe e o tridx7.dll pelos arquivos .orig; o som, com --som-original.\r\n"
@@ -501,7 +511,7 @@ void mainCRTStartup(void) {
             p("[i]  Usando o backup .orig\r\n"); bw_fix(path, o, on, bk, 0, be);
         }
     }
-    sons_restaurar(dir, "SOUND.POD");
+    pods_todos(dir, 'N', 1);   /* desfaz antes de conferir os .POD do patch oficial por SHA-256 */
     v = which(b, n, &st);
     /* desconhecido: tenta o backup original */
     if (v < 0 && exists(bak) && (o = read_all(bak, &on)) && (ov = which(o, on, &ost)) >= 0) {
@@ -548,7 +558,7 @@ void mainCRTStartup(void) {
         p("[ok] Correções aplicadas no exe "); p(V->nome); p(". Backup: "); pa(bak); p("\r\n");
     }
     configure_ini(path);
-    sons_armas(dir, "SOUND.POD");
+    pods_todos(dir, 'N', 0);
     {   static char ini[700]; scpy(ini, dir); scat(ini, "system\\nocturne.ini"); audio_dsoal(dir, path, ini, 0); }
     configure_wine();
     p("\r\nPronto! Para desfazer, troque nocturne.exe por nocturne.exe.orig; o som, com --som-original.\r\n"
