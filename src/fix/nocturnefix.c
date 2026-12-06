@@ -16,6 +16,10 @@
  *    recuperação de dispositivo perdido (alt-tab) e HUD/master Z sem leitura da GPU (consumo como o original)
  *  + nocturne.ini: 3D por hardware via tridx9, resolução pela tela
  *  + Wine: csmt=0
+ *
+ * Blair Witch Vol. I, II e III (mesmo motor): exes corrigidos por deltas próprios (recurso 102, tools/mk_bwdelta.py:
+ * 8 bits, timer, 60 FPS, menu de resolução até 1920x1200, fechar a janela encerra o jogo) + tridx9 variante BW
+ * instalado como tridx7.dll (o jogo regrava rendererDLLPath ao sair das opções) + ini do volume.
  */
 typedef unsigned char u8; typedef unsigned int u32; typedef unsigned long long u64;
 typedef void *HANDLE; typedef int BOOL; typedef unsigned long DWORD;
@@ -72,6 +76,7 @@ DECL BOOL GetOpenFileNameA(OPENFILENAMEA *);
 
 #include "patchdata.h"
 #include "tridx9_dll.h"
+#include "tridx9bw_dll.h"
 
 /* ---------- utilidades sem CRT ---------- */
 void *memset(void *d, int c, unsigned n) { u8 *p = d; while (n--) *p++ = (u8)c; return d; }
@@ -159,12 +164,16 @@ static void first_arg(char *dst) {
 static int locate(char *path) {
     char d[600];
     first_arg(path); if (path[0] && exists(path)) return 1;
-    GetModuleFileNameA(0, d, sizeof d); dirname_of(d); scat(d, "nocturne.exe");
-    if (exists(d)) { scpy(path, d); return 1; }
-    if (exists("nocturne.exe")) { scpy(path, "nocturne.exe"); return 1; }
+    {   static const char *const N[3] = { "nocturne.exe", "blairwitch2.exe", "bw3.exe" }; int i;
+        for (i = 0; i < 3; i++) {
+            GetModuleFileNameA(0, d, sizeof d); dirname_of(d); scat(d, N[i]);
+            if (exists(d)) { scpy(path, d); return 1; }
+            if (exists(N[i])) { scpy(path, N[i]); return 1; }
+        }
+    }
     {   OPENFILENAMEA o; memset(&o, 0, sizeof o); path[0] = 0;
-        o.lStructSize = sizeof o; o.lpstrFilter = "nocturne.exe\0nocturne.exe\0*.exe\0*.exe\0";
-        o.lpstrFile = path; o.nMaxFile = 600; o.lpstrTitle = "Selecione o nocturne.exe / Select nocturne.exe";
+        o.lStructSize = sizeof o; o.lpstrFilter = "Nocturne / Blair Witch\0nocturne.exe;blairwitch2.exe;bw3.exe\0*.exe\0*.exe\0";
+        o.lpstrFile = path; o.nMaxFile = 600; o.lpstrTitle = "Selecione o exe do jogo / Select the game exe";
         o.Flags = 0x1000 | 0x800; /* FILEMUSTEXIST | PATHMUSTEXIST */
         return GetOpenFileNameA(&o);
     }
@@ -172,16 +181,21 @@ static int locate(char *path) {
 
 /* ---------- ini ---------- */
 static const unsigned RES[][2] = { {640,480},{800,600},{1024,768},{1280,1024},{1440,900},{1600,900},{1680,1050},{1920,1080},{1920,1200} };
-static void configure_ini(const char *exe_path) {
-    char ini[600], sys[600], wx[12], hy[12], dll[600]; int sw = GetSystemMetrics(0), sh = GetSystemMetrics(1), i, pick = -1;
+/* tabela do menu do Blair Witch (src/asm/bwres.s) */
+static const unsigned RESBW[][2] = { {640,480},{800,600},{1024,768},{1440,900},{1280,960},{1680,1050},{1920,1080},{1600,1200},{1920,1200} };
+/* maior resolução da lista que cabe na tela com a mesma proporção; senão a maior que cabe */
+static int pick_res(const unsigned (*T)[2], int n) {
+    int sw = GetSystemMetrics(0), sh = GetSystemMetrics(1), i, pick = -1;
     unsigned dr = sh ? (unsigned)sw * 1000 / sh : 1600;
-    /* maior resolução da lista que cabe na tela com a mesma proporção; senão a maior que cabe */
-    for (i = 8; i >= 0 && pick < 0; i--) {
-        unsigned r = RES[i][0] * 1000 / RES[i][1];
-        if ((int)RES[i][0] <= sw && (int)RES[i][1] <= sh && (r > dr ? r - dr : dr - r) <= 40) pick = i;
+    for (i = n - 1; i >= 0 && pick < 0; i--) {
+        unsigned r = T[i][0] * 1000 / T[i][1];
+        if ((int)T[i][0] <= sw && (int)T[i][1] <= sh && (r > dr ? r - dr : dr - r) <= 40) pick = i;
     }
-    for (i = 8; i >= 0 && pick < 0; i--) if ((int)RES[i][0] <= sw && (int)RES[i][1] <= sh) pick = i;
-    if (pick < 0) pick = 0;
+    for (i = n - 1; i >= 0 && pick < 0; i--) if ((int)T[i][0] <= sw && (int)T[i][1] <= sh) pick = i;
+    return pick < 0 ? 0 : pick;
+}
+static void configure_ini(const char *exe_path) {
+    char ini[600], sys[600], wx[12], hy[12], dll[600]; int sw = GetSystemMetrics(0), sh = GetSystemMetrics(1), pick = pick_res(RES, 9);
     /* renderizador Direct3D 9 */
     scpy(dll, exe_path); dirname_of(dll); scat(dll, "tridx9.dll");
     if (!write_all(dll, TRIDX9_DLL, sizeof TRIDX9_DLL)) { p("[x] Não consegui gravar o tridx9.dll.\r\n"); pause_exit(1); }
@@ -267,6 +281,59 @@ static int apply_official(const char *dir, int skip_exe) {
     return exe_ok;
 }
 
+/* ---------- Blair Witch Vol. I-III ---------- */
+static const char *const BWNOME[3] = { "Blair Witch Volume I - Rustin Parr", "Blair Witch Volume II - The Legend of Coffin Rock",
+                                       "Blair Witch Volume III - The Elly Kedward Tale" };
+static const char *const BWINI[3] = { "nocturne.ini", "nocturne.ini", "bw3.ini" };
+/* procura o exe no pacote do BW (recurso 102): índice do volume, *st 0 = original, 1 = já corrigido; -1 se não é BW */
+static int bw_which(const u8 *b, u32 n, int *st, const u8 **ent) {
+    HANDLE r = FindResourceA(0, (const char *)102, (const char *)10 /*RT_RCDATA*/);
+    const u8 *pk = r ? LockResource(LoadResource(0, r)) : 0; u32 cnt, k, q = 8, sz = r ? SizeofResource(0, r) : 0; u8 dig[32];
+    if (!pk || sz < 8 || !meq(pk, (const u8 *)"NFD1", 4)) return -1;
+    memcpy(&cnt, pk + 4, 4); sha256(b, n, dig);
+    for (k = 0; k < cnt && k < 3; k++) {
+        const u8 *e = pk + q; u32 dn; memcpy(&dn, e + 100, 4); q += 104 + dn; if (q > sz) return -1;
+        if (meq(dig, e + 32, 32)) { *st = 0; *ent = e; return k; }
+        if (meq(dig, e + 64, 32)) { *st = 1; *ent = e; return k; }
+    }
+    return -1;
+}
+static void fail_write(void);
+static void bw_fix(const char *path, const u8 *b, u32 n, int k, int st, const u8 *e) {
+    static char bak[620], dir[600], dll[620], dllo[640], ini[640], wx[12], hy[12]; u32 nn, dn, cn; u8 *nw, dig[32], *cur; int pick;
+    scpy(dir, path); dirname_of(dir); scpy(bak, path); scat(bak, ".orig");
+    p("[i]  "); p(BWNOME[k]); p("\r\n");
+    if (st == 1) p("[ok] Executável já está corrigido / already patched.\r\n");
+    else {
+        memcpy(&nn, e + 96, 4); memcpy(&dn, e + 100, 4);
+        if (!(nw = VirtualAlloc(0, nn + 16, 0x3000, 4))) { p("[x] Sem memória.\r\n"); pause_exit(1); }
+        if (!undelta(b, n, e + 104, dn, nw, nn) || (sha256(nw, nn, dig), !meq(dig, e + 64, 32))) { p("[x] Erro interno no patch.\r\n"); pause_exit(1); }
+        if (!exists(bak) && !write_all(bak, b, n)) fail_write();   /* b é sempre o original aqui */
+        if (!write_all(path, nw, nn)) fail_write();
+        p("[ok] Correções aplicadas (8 bits, timer/loadings, 60 FPS, menu até 1920x1200, fechar a janela). Backup: "); pa(bak); p("\r\n");
+    }
+    /* renderizador: tridx9 (variante BW) no lugar do tridx7.dll; original guardado como tridx7.dll.orig */
+    scpy(dll, dir); scat(dll, "tridx7.dll"); scpy(dllo, dll); scat(dllo, ".orig");
+    if (exists(dll) && !exists(dllo) && (cur = read_all(dll, &cn)) && !(cn == sizeof TRIDX9BW_DLL && meq(cur, TRIDX9BW_DLL, cn)))
+        if (!CopyFileA(dll, dllo, 1)) fail_write();
+    if (!write_all(dll, TRIDX9BW_DLL, sizeof TRIDX9BW_DLL)) fail_write();
+    p("[ok] tridx7.dll -> renderizador Direct3D 9 (tridx9). Original: tridx7.dll.orig\r\n");
+    /* ini do volume */
+    pick = pick_res(RESBW, 9); utoa(RESBW[pick][0], wx); utoa(RESBW[pick][1], hy);
+    scpy(ini, dir); scat(ini, "system"); CreateDirectoryA(ini, 0); scat(ini, "\\"); scat(ini, BWINI[k]);
+    WritePrivateProfileStringA("Graphics", "useDirect3D", "1", ini);
+    WritePrivateProfileStringA("Graphics", "rendererDLLPath", "tridx7.dll", ini);
+    WritePrivateProfileStringA("Graphics", "gamePIXX", wx, ini);
+    WritePrivateProfileStringA("Graphics", "gamePIXY", hy, ini);
+    WritePrivateProfileStringA("Graphics", "gameBPP", "32", ini);
+    WritePrivateProfileStringA("Graphics", "firstTimeFlag", "0", ini);
+    p("[ok] "); p(BWINI[k]); p(": Direct3D 9, "); p(wx); p("x"); p(hy); p(" - mude em Options > Graphic options\r\n");
+    configure_wine();
+    p("\r\nPronto! Para desfazer, volte o exe e o tridx7.dll pelos arquivos .orig.\r\n"
+      "Done! To undo, restore the exe and tridx7.dll from the .orig files.\r\n");
+    pause_exit(0);
+}
+
 /* ---------- versões ---------- */
 #define NVER (sizeof VERSOES / sizeof VERSOES[0])
 /* devolve índice da versão e *st = 0 original, 1 já corrigido; -1 se desconhecido */
@@ -286,8 +353,8 @@ static void fail_write(void) {
 void mainCRTStartup(void) {
     static char path[600], bak[620], v10[620], dir[600]; u8 *b, *o; u32 n, on, i; int v, st, ov, ost;
     out = GetStdHandle((DWORD)-11); SetConsoleOutputCP(65001);
-    p("NocturneFix 1.5 - Nocturne (1999)\r\n"
-      "  patch oficial 1.00.52 | crash 8 bits | timer/loadings | sem vídeo de abertura | 60 FPS | Direct3D 9 até 1920x1200\r\n\r\n");
+    p("NocturneFix 1.6 - Nocturne (1999) + Blair Witch Vol. I-III (2000)\r\n"
+      "  patch oficial 1.00.52 | crash 8 bits | timer/loadings | 60 FPS | Direct3D 9 até 1920x1200\r\n\r\n");
 
     if (!locate(path)) { p("[x] nocturne.exe não encontrado / not found.\r\n"); pause_exit(1); }
     { static char full[600]; if (GetFullPathNameA(path, sizeof full, full, 0)) scpy(path, full); }
@@ -295,6 +362,12 @@ void mainCRTStartup(void) {
     if (!(b = read_all(path, &n))) { p("[x] Não consegui ler o arquivo / cannot read file.\r\n"); pause_exit(1); }
     scpy(dir, path); dirname_of(dir);
     scpy(bak, path); scat(bak, ".orig"); scpy(v10, path); scat(v10, ".v10");
+    {   int bk, bst; const u8 *be;   /* Blair Witch? (exe atual, ou o backup .orig se o atual for de outra versão do fix) */
+        if ((bk = bw_which(b, n, &bst, &be)) >= 0) bw_fix(path, b, n, bk, bst, be);
+        if (which(b, n, &st) < 0 && exists(bak) && (o = read_all(bak, &on)) && (bk = bw_which(o, on, &bst, &be)) >= 0 && bst == 0) {
+            p("[i]  Usando o backup .orig\r\n"); bw_fix(path, o, on, bk, 0, be);
+        }
+    }
     v = which(b, n, &st);
     /* desconhecido: tenta o backup original */
     if (v < 0 && exists(bak) && (o = read_all(bak, &on)) && (ov = which(o, on, &ost)) >= 0) {

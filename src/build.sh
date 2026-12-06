@@ -4,10 +4,14 @@
 # (/usr/include/wine/windows), usados para o d3d9.h.
 # O patch oficial 1.00.52 entra como pacote de deltas (não versionado, gerado por tools/mk_v52delta.py):
 #   V52DELTA=/caminho/v52delta.bin ./build.sh   (padrão: src/v52delta.bin)
+# As correções dos exes do Blair Witch idem (tools/mk_bwdelta.py com os exes originais):
+#   BWDELTA=/caminho/bwdelta.bin                 (padrão: src/bwdelta.bin)
 set -e; cd "$(dirname "$0")"
 WINEINC=${WINEINC:-/usr/include/wine}
 V52DELTA=${V52DELTA:-v52delta.bin}
 [ -f "$V52DELTA" ] || { echo "falta o v52delta.bin (patch oficial 1.00.52): gere com tools/mk_v52delta.py ou defina V52DELTA="; exit 1; }
+BWDELTA=${BWDELTA:-bwdelta.bin}
+[ -f "$BWDELTA" ] || { echo "falta o bwdelta.bin (exes do Blair Witch): gere com tools/mk_bwdelta.py ou defina BWDELTA="; exit 1; }
 
 echo "== tridx9.dll (renderizador Direct3D 9)"
 ( cd tridx9
@@ -17,14 +21,19 @@ echo "== tridx9.dll (renderizador Direct3D 9)"
   lld-link /dll /entry:DllMainCRTStartup /nodefaultlib /base:0x10000000 /def:tridx9.def /out:tridx9.dll \
            tridx9.obj k32.lib u32.lib d3d9.lib /safeseh:no )
 
-echo "== embutindo tridx9.dll no patcher"
+echo "== tridx9bw.dll (variante Blair Witch)"
+./build_bw.sh >/dev/null
+
+echo "== embutindo tridx9.dll e tridx9bw.dll no patcher"
 python3 - <<'PY'
-b = open('tridx9/tridx9.dll', 'rb').read()
-rows = ',\n'.join(','.join(str(x) for x in b[i:i+40]) for i in range(0, len(b), 40))
-open('fix/tridx9_dll.h', 'w').write('/* tridx9.dll embutido (gerado por build.sh) */\nstatic const unsigned char TRIDX9_DLL[%d]={\n%s};\n' % (len(b), rows))
+for src, hdr, sym in (('tridx9/tridx9.dll', 'fix/tridx9_dll.h', 'TRIDX9_DLL'), ('tridx9/tridx9bw.dll', 'fix/tridx9bw_dll.h', 'TRIDX9BW_DLL')):
+    b = open(src, 'rb').read()
+    rows = ',\n'.join(','.join(str(x) for x in b[i:i+40]) for i in range(0, len(b), 40))
+    open(hdr, 'w').write('/* %s embutido (gerado por build.sh) */\nstatic const unsigned char %s[%d]={\n%s};\n' % (src, sym, len(b), rows))
 PY
 
 cp "$V52DELTA" fix/v52delta.bin
+cp "$BWDELTA" fix/bwdelta.bin
 
 echo "== NocturneFix.exe"
 ( cd fix
