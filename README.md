@@ -6,19 +6,27 @@ Correções não oficiais para **Nocturne** (1999, Terminal Reality) rodar bem e
 
 Um único executável (`NocturneFix.exe`, ~3 MB) que **atualiza o jogo para a v1.00.52** (patch oficial de 2000, já embutido), corrige o `nocturne.exe`, instala um **renderizador Direct3D 9 novo** e configura o jogo. **O repositório não distribui arquivos do jogo**: você precisa da sua própria cópia (CD original).
 
+## Novidades
+
+- **1.6.3** — corrige um bug do próprio fix: depois de **~30 minutos de jogo** o relógio do jogo parava e o jogo "congelava" (por exemplo, ao fechar o menu de pausa). Atualize se você usa qualquer versão anterior com a correção de carregamentos.
+- **1.6.2 / 1.6.1** — some a **listra fina nas bordas** da tela (defeito das imagens de fundo originais, visível quando ampliadas); Blair Witch: não fecha mais ao repetir uma fala antes de ela acabar.
+- **1.6** — suporte a **Blair Witch Volume I, II e III**.
+
+Para atualizar, basta rodar o `NocturneFix.exe` novo na pasta do jogo.
+
 ## O que é corrigido
 
 | # | Problema | Correção |
 |---|----------|----------|
 | 0 | Jogo na v1.0, com bugs de script e sem o som ambiente do Ato 1 | aplica o **patch oficial 1.00.52** (Gathering of Developers, jan/2000): scripts da história que podiam travar (ex.: o Tommy preso no banco da igreja), som ambiente do Ato 1, mixagem de áudio. Não precisa baixar nem rodar o instalador antigo, que trava no Wine |
 | 1 | **Crash ao abrir** (Wine e drivers modernos): a tela de 8 bits é criada com a flag de 3D e o DirectDraw atual recusa | remove a flag 3D só nos modos de 8 bits |
-| 2 | **Carregamentos, menus e transições lentíssimos** (dezenas de segundos de tela preta) | conserta o relógio interno do jogo, que perdia tempo a cada consulta em CPUs rápidas |
+| 2 | **Carregamentos, menus e transições lentíssimos** (dezenas de segundos de tela preta) | conserta o relógio interno do jogo, que perdia tempo a cada consulta em CPUs rápidas (desde a 1.6.3 sem o estouro que fazia o jogo congelar após ~30 min) |
 | 3 | Vídeo de abertura (quadrado preto em sistemas atuais) | vídeo de abertura removido, o jogo abre direto no menu |
 | 4 | **CPU/GPU no máximo e ventoinhas a toda** em um jogo de 1999 | limitador de **60 FPS** e esperas que cedem a CPU (no teste: menu de 41 W/100 °C para 9 W/61 °C) |
 | 6 | **"Skip cinematic" congelava o jogo** em cinemáticas sem ponto de pulo (bug do original) | o pulo funciona quando existe; quando não existe, a cena simplesmente continua |
 | 5 | Menu de opções só oferecia até 1280×1024 (e mostrava "320×240" para qualquer outra) | lista **640×480 até 1920×1200**, só as que cabem no seu monitor |
 | + | Preso em **640×480** e limitado a **1024 linhas** | **`tridx9.dll`**: renderizador **Direct3D 9** escrito do zero no lugar do original (DirectX 7). Roda até **1920×1200** |
-| + | Cenários borrados em resolução alta | fundos ampliados com **bicúbico + nitidez adaptativa** (estilo AMD CAS), **filtro anisotrópico 16x** e **vsync**, já ligados por padrão |
+| + | Cenários borrados em resolução alta | fundos ampliados com **bicúbico + nitidez adaptativa** (estilo AMD CAS), **filtro anisotrópico 16x** e **vsync**, já ligados por padrão. As bordas defeituosas das imagens originais (listra clara na direita/no topo) são ignoradas (`d3d9TrimEdges=0` no `system\\render.ini` desliga) |
 
 A resolução inicial é escolhida pela sua tela: a maior da lista que cabe nela com a mesma proporção (por exemplo 1920×1080 num monitor Full HD). Dá para trocar no jogo em **Options → Graphic options → Resolution**.
 
@@ -158,15 +166,15 @@ Projeto de fã, sem relação com a Terminal Reality, a Gathering of Developers 
 **Fixes:**
 0. **Official 1.00.52 patch built in** (Gathering of Developers, Jan 2000): story script fixes, Act 1 ambient sound, audio mixing. Applied by the patcher itself (no need for the old installer, which crashes under Wine), with SHA-256 checks on every file; missing (minimal install) or modded files are left alone.
 1. Crash on startup with modern DirectDraw/Wine (8-bit primary surface created with `DDSCAPS_3DDEVICE`).
-2. Extremely slow loads, menus and transitions: the game's QPC timer dropped the fractional part on every call, so the clock nearly stopped on fast CPUs.
+2. Extremely slow loads, menus and transitions: the game's QPC timer dropped the fractional part on every call, so the clock nearly stopped on fast CPUs. (1.6.3 fixes a bug in earlier versions of this fix: the clock overflowed and stopped after ~30 minutes, freezing the game e.g. when closing the pause menu.)
 3. Intro video removed.
 4. No frame limit and busy-waiting everywhere: adds a **60 FPS limiter** and yielding waits (menu went from 41 W/100 °C to 9 W/61 °C in testing).
 5. Options menu now lists 640×480 up to 1920×1200 (filtered by your desktop size).
 6. "Skip cinematic" no longer freezes the game forever on cutscenes that have no skip point (an original bug: the fallback fast-forward stopped updating animations, so the cutscene never ended).
 7. **New Direct3D 9 renderer (`tridx9.dll`)** written from scratch to replace the original DirectX 7 one, removing its 1024-line limit: the game runs at up to **1920×1200** (the cap comes from the game executable's own 1200-row tables).
-8. Better image out of the box: the 640×480 pre-rendered backgrounds are upscaled with bicubic + adaptive sharpening (AMD CAS style), plus 16x anisotropic filtering and vsync. The artifact columns at the edges of the original backgrounds (a thin light stripe on the right side when upscaled) are hidden (`d3d9TrimEdges=0` turns it off). Optional `d3d9Sharpen`/`d3d9Upscale`/`d3d9Aniso`/`d3d9VSync` keys in `system\render.ini`.
+8. Better image out of the box: the 640×480 pre-rendered backgrounds are upscaled with bicubic + adaptive sharpening (AMD CAS style), plus 16x anisotropic filtering and vsync. The artifact rows/columns at the edges of the original backgrounds (thin light stripes on the right/top when upscaled) are hidden (`d3d9TrimEdges=0` turns it off). Optional `d3d9Sharpen`/`d3d9Upscale`/`d3d9Aniso`/`d3d9VSync` keys in `system\render.ini`.
 
-**Blair Witch Volume I, II and III** (same engine, English versions) are supported since 1.6: put `NocturneFix.exe` in the volume's folder and run it. It patches the exe (8-bit crash, timer/slow loads, 60 FPS limiter, resolution menu up to 1920×1200, closing the window now quits instead of leaving the game running invisibly) and installs a Blair Witch build of the Direct3D 9 renderer **as `tridx7.dll`** (the game rewrites `rendererDLLPath` to `tridx7.dll`), which also fixes black characters under Wine. Originals are kept as `.orig`. Tested on Linux/Wine only.
+**Blair Witch Volume I, II and III** (same engine, English versions) are supported since 1.6: put `NocturneFix.exe` in the volume's folder and run it. It patches the exe (8-bit crash, timer/slow loads, 60 FPS limiter, resolution menu up to 1920×1200, closing the window now quits instead of leaving the game running invisibly, no crash when a voice line is replayed before it ends) and installs a Blair Witch build of the Direct3D 9 renderer **as `tridx7.dll`** (the game rewrites `rendererDLLPath` to `tridx7.dll`), which also fixes black characters under Wine. Originals are kept as `.orig`. Tested on Linux/Wine only.
 
 Running a newer `NocturneFix.exe` over an older install upgrades it automatically (including to 1.00.52). The renderer also recovers from Direct3D 9 device loss (alt-tab) and keeps CPU usage on par with the original renderer.
 
