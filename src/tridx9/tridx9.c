@@ -46,7 +46,7 @@ static IDirect3D9 *g_d3d; static IDirect3DDevice9 *g_dev;
 static IDirect3DSurface9 *g_bb, *g_z, *g_hold;
 /* melhorias (render.ini [Graphics]): d3d9Upscale, d3d9Aniso, d3d9VSync */
 static IDirect3DTexture9 *g_holdtex, *g_rttex; static IDirect3DPixelShader9 *g_upps, *g_casps; static IDirect3DStateBlock9 *g_sb;
-static int ini_upscale = 1, ini_aniso = 16, ini_vsync = 1, ini_sharpen = 50, g_maxaniso = 1;
+static int ini_upscale = 1, ini_aniso = 16, ini_vsync = 1, ini_sharpen = 50, g_maxaniso = 1, ini_trim = 1;
 /* dispositivo perdido (alt-tab etc.) */
 static D3DPRESENT_PARAMETERS g_pp; static int g_lost, ini_debugreset, dbg_nozrestore, dbg_nolockframe;
 /* HUD em camada: o jogo desenha num buffer na RAM (cor marcadora = transparente); só o retângulo alterado sobe para a GPU */
@@ -602,6 +602,11 @@ static void draw_upscaled_hold(void) {
         { -0.5f, -0.5f, 0, 1, 0, 0 }, { W - 0.5f, -0.5f, 0, 1, 1, 0 },
         { -0.5f, H - 0.5f, 0, 1, 0, 1 }, { W - 0.5f, H - 0.5f, 0, 1, 1, 1 } };
     float c0[4] = { 1.0f / 640.0f, 1.0f / 480.0f, 640.0f, 480.0f };
+    /* os fundos pré-renderizados do jogo têm 1 coluna/linha preta nas bordas e uma coluna clara na penúltima da
+       direita; ampliadas viram faixas de ~3 px. O filtro repete o pixel vizinho no lugar (sem esticar a imagem,
+       para não desalinhar fundo, personagens e máscaras de profundidade). render.ini d3d9TrimEdges=0 desliga. */
+    float c2[4] = { 1.0f, 1.0f, 637.0f, 478.0f };
+    if (!ini_trim) { c2[0] = c2[1] = 0.0f; c2[2] = 639.0f; c2[3] = 479.0f; }
     int began = 0;
     if (!g_inscene) { if (FAILED(IDirect3DDevice9_BeginScene(g_dev))) return; began = 1; }
     IDirect3DStateBlock9_Capture(g_sb);
@@ -610,6 +615,7 @@ static void draw_upscaled_hold(void) {
     IDirect3DDevice9_SetFVF(g_dev, D3DFVF_XYZRHW | D3DFVF_TEX1);
     IDirect3DDevice9_SetPixelShader(g_dev, g_upps);
     IDirect3DDevice9_SetPixelShaderConstantF(g_dev, 0, c0, 1);
+    IDirect3DDevice9_SetPixelShaderConstantF(g_dev, 2, c2, 1);
     IDirect3DDevice9_SetTexture(g_dev, 0, (IDirect3DBaseTexture9 *)g_holdtex);
     IDirect3DDevice9_SetSamplerState(g_dev, 0, D3DSAMP_MINFILTER, D3DTEXF_POINT);
     IDirect3DDevice9_SetSamplerState(g_dev, 0, D3DSAMP_MAGFILTER, D3DTEXF_POINT);
@@ -665,14 +671,14 @@ int API APIDLLunlockHoldBuffer(void) {
 typedef struct { struct { void *qi, *ar; ULONG (__stdcall *Release)(void *); void *(__stdcall *Ptr)(void *); SIZE_T (__stdcall *Size)(void *); } *v; } D3DBLOBX;
 typedef HRESULT (__stdcall *PD3DCOMPILE)(const void *, SIZE_T, const char *, const void *, void *, const char *, const char *, UINT, UINT, D3DBLOBX **, D3DBLOBX **);
 static const char UPSCALE_HLSL[] =
-    "sampler s0 : register(s0); float4 ts : register(c0);\n"
+    "sampler s0 : register(s0); float4 ts : register(c0); float4 lim : register(c2);\n"
     "float4 cr(float x){ float x2=x*x, x3=x2*x;\n"                      /* pesos Catmull-Rom para t=x */
     "  return float4(-0.5*x3+x2-0.5*x, 1.5*x3-2.5*x2+1.0, -1.5*x3+2.0*x2+0.5*x, 0.5*x3-0.5*x2); }\n"
     "float4 main(float2 uv : TEXCOORD0) : COLOR {\n"
     "  float2 p = uv*ts.zw - 0.5; float2 i = floor(p); float2 f = p - i;\n"
     "  float4 wx = cr(f.x), wy = cr(f.y); float3 c = 0;\n"
     "  for (int y=0;y<4;y++){ float3 row=0;\n"
-    "    for (int x=0;x<4;x++) row += tex2Dlod(s0, float4((i+float2(x-1,y-1)+0.5)*ts.xy,0,0)).rgb * wx[x];\n"
+    "    for (int x=0;x<4;x++) row += tex2Dlod(s0, float4((clamp(i+float2(x-1,y-1),lim.xy,lim.zw)+0.5)*ts.xy,0,0)).rgb * wx[x];\n"
     "    c += row*wy[y]; }\n"
     "  return float4(saturate(c),1); }\n";
 static const char CAS_HLSL[] =   /* nitidez adaptativa (estilo AMD CAS) sobre a imagem já ampliada */
@@ -841,6 +847,7 @@ int API APIDLLsetVideoMode(int *rowtable) {
     ini_aniso = GetPrivateProfileIntA("Graphics", "d3d9Aniso", 16, ini);
     ini_vsync = GetPrivateProfileIntA("Graphics", "d3d9VSync", 1, ini);
     ini_sharpen = GetPrivateProfileIntA("Graphics", "d3d9Sharpen", 50, ini);
+    ini_trim = GetPrivateProfileIntA("Graphics", "d3d9TrimEdges", 1, ini);
     ini_debugreset = GetPrivateProfileIntA("Graphics", "d3d9DebugReset", 0, ini);
     dbg_nozrestore = GetPrivateProfileIntA("Graphics", "d3d9DebugNoZRestore", 0, ini);
     dbg_nolockframe = GetPrivateProfileIntA("Graphics", "d3d9DebugNoLockFrame", 0, ini);

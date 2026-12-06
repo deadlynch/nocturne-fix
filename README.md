@@ -85,6 +85,7 @@ O mesmo `NocturneFix.exe` reconhece os executáveis dos três volumes (pelo SHA-
 | Crash com a tela de 8 bits, loadings lentos, CPU no máximo | as mesmas correções do Nocturne (8 bits, timer, limite de 60 FPS) |
 | Menu de resolução até 1280×960 | texto com a resolução real e opções de 640×480 a 1920×1200 (filtradas pelo desktop) |
 | Fechar a janela (Alt+F4/X) deixava o jogo rodando invisível | fechar a janela encerra o jogo |
+| Crash ("ABNORMAL TERMINATION") ao repetir uma fala antes de ela acabar (ex.: clicar várias vezes na banheira com o Doc Holliday, Vol. I) | bug original do som corrigido: o jogo só libera o canal que terminou |
 
 Uso: copie o `NocturneFix.exe` para a pasta do volume (onde está o `nocturne.exe`, o `blairwitch2.exe` ou o `bw3.exe`) e rode, como no Nocturne. Os exes suportados são os da versão inglesa (Vol. I `c30b8ba3…`, Vol. II `2b7d2c49…`, Vol. III `a4f181f2…`).
 Para desfazer: volte o exe e o `tridx7.dll` pelos arquivos `.orig`.
@@ -163,7 +164,7 @@ Projeto de fã, sem relação com a Terminal Reality, a Gathering of Developers 
 5. Options menu now lists 640×480 up to 1920×1200 (filtered by your desktop size).
 6. "Skip cinematic" no longer freezes the game forever on cutscenes that have no skip point (an original bug: the fallback fast-forward stopped updating animations, so the cutscene never ended).
 7. **New Direct3D 9 renderer (`tridx9.dll`)** written from scratch to replace the original DirectX 7 one, removing its 1024-line limit: the game runs at up to **1920×1200** (the cap comes from the game executable's own 1200-row tables).
-8. Better image out of the box: the 640×480 pre-rendered backgrounds are upscaled with bicubic + adaptive sharpening (AMD CAS style), plus 16x anisotropic filtering and vsync. Optional `d3d9Sharpen`/`d3d9Upscale`/`d3d9Aniso`/`d3d9VSync` keys in `system\render.ini`.
+8. Better image out of the box: the 640×480 pre-rendered backgrounds are upscaled with bicubic + adaptive sharpening (AMD CAS style), plus 16x anisotropic filtering and vsync. The artifact columns at the edges of the original backgrounds (a thin light stripe on the right side when upscaled) are hidden (`d3d9TrimEdges=0` turns it off). Optional `d3d9Sharpen`/`d3d9Upscale`/`d3d9Aniso`/`d3d9VSync` keys in `system\render.ini`.
 
 **Blair Witch Volume I, II and III** (same engine, English versions) are supported since 1.6: put `NocturneFix.exe` in the volume's folder and run it. It patches the exe (8-bit crash, timer/slow loads, 60 FPS limiter, resolution menu up to 1920×1200, closing the window now quits instead of leaving the game running invisibly) and installs a Blair Witch build of the Direct3D 9 renderer **as `tridx7.dll`** (the game rewrites `rendererDLLPath` to `tridx7.dll`), which also fixes black characters under Wine. Originals are kept as `.orig`. Tested on Linux/Wine only.
 

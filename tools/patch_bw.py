@@ -6,6 +6,8 @@
  5) texto '3D API : DirectX 7' -> 'DirectX 9' no menu (Vol. I/II; o III não mostra a API)
  6) menu: 'Resolution : WxH' real e botão percorrendo 640x480..1920x1200 (cabendo no desktop)
  7) fechar a janela encerra o jogo (antes o processo ficava rodando invisível, preso no laço do menu)
+ 8) som: fala em streaming tocada de novo antes de acabar (ex.: clicar várias vezes na banheira com o Doc,
+    Vol. I) não derruba mais o jogo com 'refCount for streaming Sfx ... > 1' (bug original de SfxSlot::kill)
 As caves vão numa seção nova '.nfix' (RWX) no fim do exe: não há padding livre suficiente no código (BW3: 9 bytes).
 O limitador é o mesmo src/asm/cave.s do Nocturne, montado com os endereços de cada jogo.
 uso: patch_bw.py exe_original saida.exe"""
@@ -101,6 +103,16 @@ def patch(d):
     pat = bytes.fromhex('6a00bb01000000') + b'\x2e\xff\x15' + struct.pack('<I', f['PostQuitMessage'])
     assert d.count(pat) == 1; i = d.find(pat)
     d[i:i + 14] = bytes.fromhex('6a00') + b'\x2e\xff\x15' + struct.pack('<I', f['ExitProcess']) + b'\x90' * 5
+    # 8) SfxSlot::kill: se o stream ainda é usado por outro canal, só libera este canal (antes: erro fatal);
+    #    e a checagem do índice do canal dono do stream deixa de ser fatal (o último canal fecha o stream normalmente)
+    pat = bytes.fromhex('83be5401000000742356b8')            # cmp [esi+154h],0 ; jz +23h ; push esi ; mov eax,...
+    assert d.count(pat) == 1; i = d.find(pat)
+    skip = d.find(bytes.fromhex('c78318010000' + '00000000'), i, i + 0x100)   # mov [ebx+118h],0 (fim da função)
+    mis = d.find(bytes.fromhex('3b8660010000' + '74'), i, i + 0x80)          # cmp eax,[esi+160h] ; jz
+    assert skip > 0 and mis > 0
+    va = lambda o: o - 0x400 + 0x401000
+    d[i + 9:i + 14] = b'\xe9' + struct.pack('<i', va(skip) - (va(i + 9) + 5))   # no lugar do push/erro fatal
+    d[mis + 6] = 0xeb                                                         # jz -> jmp
     # seção nova
     raw = bytes(cave) + bytes((-len(cave)) % 0x200)
     sec = b'.nfix\0\0\0' + struct.pack('<IIIIIIHHI', 0x1000, img, len(raw), RAW, 0, 0, 0, 0, 0xE0000020)
