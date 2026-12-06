@@ -602,10 +602,11 @@ static void draw_upscaled_hold(void) {
         { -0.5f, -0.5f, 0, 1, 0, 0 }, { W - 0.5f, -0.5f, 0, 1, 1, 0 },
         { -0.5f, H - 0.5f, 0, 1, 0, 1 }, { W - 0.5f, H - 0.5f, 0, 1, 1, 1 } };
     float c0[4] = { 1.0f / 640.0f, 1.0f / 480.0f, 640.0f, 480.0f };
-    /* os fundos pré-renderizados do jogo têm 1 coluna/linha preta nas bordas e uma coluna clara na penúltima da
-       direita; ampliadas viram faixas de ~3 px. O filtro repete o pixel vizinho no lugar (sem esticar a imagem,
-       para não desalinhar fundo, personagens e máscaras de profundidade). render.ini d3d9TrimEdges=0 desliga. */
-    float c2[4] = { 1.0f, 1.0f, 637.0f, 478.0f };
+    /* os fundos pré-renderizados do jogo têm linhas/colunas defeituosas nas 2 bordas de cada lado (pretas, ou claras
+       como a penúltima coluna da direita e a 2ª linha do topo em algumas cenas); ampliadas viram faixas de ~3 px.
+       O filtro repete o pixel vizinho no lugar (sem esticar a imagem, para não desalinhar fundo, personagens e
+       máscaras de profundidade). render.ini d3d9TrimEdges=0 desliga. */
+    float c2[4] = { 2.0f, 2.0f, 637.0f, 477.0f };
     if (!ini_trim) { c2[0] = c2[1] = 0.0f; c2[2] = 639.0f; c2[3] = 479.0f; }
     int began = 0;
     if (!g_inscene) { if (FAILED(IDirect3DDevice9_BeginScene(g_dev))) return; began = 1; }

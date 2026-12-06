@@ -354,7 +354,7 @@ static void fail_write(void) {
 void mainCRTStartup(void) {
     static char path[600], bak[620], v10[620], dir[600]; u8 *b, *o; u32 n, on, i; int v, st, ov, ost;
     out = GetStdHandle((DWORD)-11); SetConsoleOutputCP(65001);
-    p("NocturneFix 1.6.1 - Nocturne (1999) + Blair Witch Vol. I-III (2000)\r\n"
+    p("NocturneFix 1.6.2 - Nocturne (1999) + Blair Witch Vol. I-III (2000)\r\n"
       "  patch oficial 1.00.52 | crash 8 bits | timer/loadings | 60 FPS | Direct3D 9 até 1920x1200\r\n\r\n");
 
     if (!locate(path)) { p("[x] nocturne.exe não encontrado / not found.\r\n"); pause_exit(1); }
