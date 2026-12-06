@@ -89,7 +89,7 @@ O mesmo `NocturneFix.exe` reconhece os executáveis dos três volumes (pelo SHA-
 Uso: copie o `NocturneFix.exe` para a pasta do volume (onde está o `nocturne.exe`, o `blairwitch2.exe` ou o `bw3.exe`) e rode, como no Nocturne. Os exes suportados são os da versão inglesa (Vol. I `c30b8ba3…`, Vol. II `2b7d2c49…`, Vol. III `a4f181f2…`).
 Para desfazer: volte o exe e o `tridx7.dll` pelos arquivos `.orig`.
 
-O renderizador é instalado com o nome `tridx7.dll` porque o jogo regrava `rendererDLLPath=tridx7.dll` ao sair das opções. Testado só no Linux/Wine (driver Wayland). Algumas coleções trazem o dgVoodoo (`DDraw.dll`, `D3DImm.dll`, `D3D8.dll`) na pasta; no Wine ele não é carregado, no Windows ainda não foi testado junto com o fix.
+O renderizador é instalado com o nome `tridx7.dll` porque o jogo regrava `rendererDLLPath=tridx7.dll` ao sair das opções. Testado só no Linux/Wine (driver Wayland).
 
 ### Observações para Windows
 
