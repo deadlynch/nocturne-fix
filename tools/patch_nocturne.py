@@ -9,6 +9,8 @@
 #  6) 'Skip cinematic' sem ponto de pulo não entra mais no avanço rápido sem render (travava para sempre)
 #  7) fechar a janela (Alt+F4/X) encerra o jogo: WM_DESTROY chamava PostQuitMessage e o laço ainda desenhava um
 #     quadro com a janela destruída (Lock em superfície nula -> page fault); agora ExitProcess(0), como no Blair Witch
+#  8) som 3D: o ouvinte (IDirectSound3DListener) ficava na posição da câmera fixa; agora fica no herói
+#     (com a orientação da câmera, então esquerda/direita seguem a tela). Sem herói (menus), volta para a câmera.
 # As caves (C abaixo) são montadas de src/asm/*.s por tools/mkcaves.py; na v1.0 o LABELHEX mantém os bytes
 # legados de src/asm/res.s (inclui código morto do botão antigo) para o exe sair idêntico ao das versões anteriores.
 # uso: patch_nocturne.py nocturne.exe saida.exe
@@ -89,6 +91,41 @@ def patch(d):
     pqm=bytes.fromhex('6a002eff15')+struct.pack('<I',iat(d,'PostQuitMessage'))
     i=d.find(pqm); assert i>0 and d.find(pqm,i+1)<0, 'WM_DESTROY'
     d[i+5:i+9]=struct.pack('<I',iat(d,'ExitProcess'))
+    # 8) ouvinte no herói. Local: a cópia da posição da câmera em CSound::updateListener (3 floats -> [esp+0x128..0x130])
+    import re
+    m=[x for x in re.finditer(rb'\xa1(....)\x89\x84\x24\x28\x01\x00\x00\xb8\1\x8b\x40\x04\x89\x84\x24\x2c\x01\x00\x00\xb8\1\x8b\x40\x08'
+                              rb'\x8d\x94\x24\xa4\x00\x00\x00\x89\x84\x24\x30\x01\x00\x00',bytes(d),re.S)]
+    assert len(m)==1,'ouvinte'
+    site=m[0].start()-0x400+0x401000; cam=struct.unpack('<I',m[0].group(1))[0]; ret=site+len(m[0].group(0))
+    # herói: lista e índice do herói local, como no texto de depuração 'Hero : %4.2f,...'
+    hs=bytes(d).find(b'Hero : %4.2f'); hva=hs-v['dg'][1]+v['dg'][0]; hp=bytes(d).find(b'\x68'+struct.pack('<I',hva))
+    h=[x for x in re.finditer(rb'\xa1(....)\x8b\x04\x85(....)\xdd\x05',bytes(d[hp-0xa0:hp]),re.S)]
+    assert len(h)==1,'herói'
+    idx,lst=struct.unpack('<I',h[0].group(1))[0],struct.unpack('<I',h[0].group(2))[0]
+    # cave no fim da AUTO (após o menu de resolução)
+    o=(off(c['LABEL'])+len(c['LABELHEX'])//2+31)&~15
+    while any(d[o:o+0x70]): o+=16                                       # primeiro bloco livre de 0x70 bytes
+    cv=o-0x400+0x401000
+    p32=lambda x: struct.pack('<I',x&0xffffffff)
+    heroi=(b'\x8b\x04\x85'+p32(lst)+b'\x85\xc0'                          # mov eax,[eax*4+lista]; test eax,eax
+           +b'\x74%c'                                                         # jz cam  (preenchido abaixo)
+           +b'\x8b\x48\x20\x89\x8c\x24\x28\x01\x00\x00'                  # x
+           +b'\x8b\x48\x24\x89\x8c\x24\x2c\x01\x00\x00'                  # y
+           +b'\x8b\x48\x28\x89\x8c\x24\x30\x01\x00\x00'                  # z
+           +b'\xeb%c')                                                        # jmp fim
+    camb=(b'\xa1'+p32(cam)+b'\x89\x84\x24\x28\x01\x00\x00'                # cam: posição da câmera (original)
+          +b'\xa1'+p32(cam+4)+b'\x89\x84\x24\x2c\x01\x00\x00'
+          +b'\xa1'+p32(cam+8)+b'\x89\x84\x24\x30\x01\x00\x00')
+    ini=b'\xa1'+p32(idx)+b'\x83\xf8\x0f\x77%c'                            # mov eax,[idx]; cmp eax,15; ja cam
+    heroi=heroi.replace(b'\xeb%c',b'\xeb'+bytes([len(camb)]))
+    jz=heroi.index(b'\x74%c'); heroi=heroi[:jz]+b'\x74\x00'+heroi[jz+3:]; heroi=heroi[:jz+1]+bytes([len(heroi)-(jz+2)])+heroi[jz+2:]
+    ini=ini.replace(b'\x77%c',b'\x77'+bytes([len(heroi)]))
+    code=ini+heroi+camb+b'\x8d\x94\x24\xa4\x00\x00\x00'                   # fim: lea edx,[esp+0xa4]
+    code+=b'\xe9'+struct.pack('<i',ret-(cv+len(code)+5))
+    assert all(b==0 for b in d[o:o+len(code)+8]),'cave ocupada'
+    d[o:o+len(code)]=code
+    so=off(site); n=len(m[0].group(0))
+    d[so:so+n]=b'\xe9'+struct.pack('<i',cv-(site+5))+b'\x90'*(n-5)
     return v['nome'],bytes(d)
 if __name__=='__main__':
     nome,out=patch(open(sys.argv[1],'rb').read()); open(sys.argv[2],'wb').write(out)
