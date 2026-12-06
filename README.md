@@ -57,8 +57,16 @@ d3d9Windowed=0   ; 1 = janela
 - **Nocturne do CD original em inglês**, na versão **1.0** (`nocturne.exe` SHA-256
   `216205a09fb00008b37f115820e82c588d083873a34164f41c4d353761a3a844`) ou já com o
   **patch oficial 1.00.52** (`333e12d182294b13ded2ffca4c51828dff663c6c420a8c6c673efbae4b0d7325`).
-  Outras versões (outros idiomas) são recusadas sem alterar nada.
+- **Blair Witch Volume I, II e III**: os executáveis de referência são os do **LGU Repack by Bladez1992 (Volumes I thru III)**,
+  versão inglesa: `nocturne.exe` (Vol. I) `c30b8ba37ea7a2aae2375e18d07ea6bef8ff20cbb01b980c6192a4175123719f`,
+  `blairwitch2.exe` (Vol. II) `2b7d2c49a1d61277627f3969237b493932d131e8a8b26f97b09a585c04c6aa2d` e
+  `bw3.exe` (Vol. III) `a4f181f28de7cb827e055f52365699173076e935d98d3ac7dff402095dd1fb22`.
 - Windows 7 ou mais novo, ou Linux com Wine (testado com Wine 11).
+
+**Versões suportadas:** o fix foi desenvolvido e testado **somente** com os executáveis acima (Nocturne do CD 1.0 em inglês,
+ou com o patch oficial 1.00.52, e os do repack LGU do Blair Witch). O patcher confere o SHA-256 antes de mexer em qualquer
+coisa: qualquer outro executável (outros idiomas, versões com crack/no-CD, outras revisões ou repacks) é **recusado sem
+alterar nada**. Não há planos de testar cada executável que existe por aí.
 
 ## Como usar
 
@@ -95,7 +103,7 @@ O mesmo `NocturneFix.exe` reconhece os executáveis dos três volumes (pelo SHA-
 | Fechar a janela (Alt+F4/X) deixava o jogo rodando invisível | fechar a janela encerra o jogo |
 | Crash ("ABNORMAL TERMINATION") ao repetir uma fala antes de ela acabar (ex.: clicar várias vezes na banheira com o Doc Holliday, Vol. I) | bug original do som corrigido: o jogo só libera o canal que terminou |
 
-Uso: copie o `NocturneFix.exe` para a pasta do volume (onde está o `nocturne.exe`, o `blairwitch2.exe` ou o `bw3.exe`) e rode, como no Nocturne. Os exes suportados são os da versão inglesa (Vol. I `c30b8ba3…`, Vol. II `2b7d2c49…`, Vol. III `a4f181f2…`).
+Uso: copie o `NocturneFix.exe` para a pasta do volume (onde está o `nocturne.exe`, o `blairwitch2.exe` ou o `bw3.exe`) e rode, como no Nocturne. Os exes suportados são os do **LGU Repack by Bladez1992 (Volumes I thru III)**, versão inglesa (Vol. I `c30b8ba3…`, Vol. II `2b7d2c49…`, Vol. III `a4f181f2…`; hashes completos em [Requisitos](#requisitos)).
 Para desfazer: volte o exe e o `tridx7.dll` pelos arquivos `.orig`.
 
 O renderizador é instalado com o nome `tridx7.dll` porque o jogo regrava `rendererDLLPath=tridx7.dll` ao sair das opções. Testado só no Linux/Wine (driver Wayland).
@@ -173,6 +181,8 @@ Projeto de fã, sem relação com a Terminal Reality, a Gathering of Developers 
 6. "Skip cinematic" no longer freezes the game forever on cutscenes that have no skip point (an original bug: the fallback fast-forward stopped updating animations, so the cutscene never ended).
 7. **New Direct3D 9 renderer (`tridx9.dll`)** written from scratch to replace the original DirectX 7 one, removing its 1024-line limit: the game runs at up to **1920×1200** (the cap comes from the game executable's own 1200-row tables).
 8. Better image out of the box: the 640×480 pre-rendered backgrounds are upscaled with bicubic + adaptive sharpening (AMD CAS style), plus 16x anisotropic filtering and vsync. The artifact rows/columns at the edges of the original backgrounds (thin light stripes on the right/top when upscaled) are hidden (`d3d9TrimEdges=0` turns it off). Optional `d3d9Sharpen`/`d3d9Upscale`/`d3d9Aniso`/`d3d9VSync` keys in `system\render.ini`.
+
+**Supported executables:** the fix was developed and tested **only** with the original English CD `nocturne.exe` (v1.0 or official patch 1.00.52) and, for **Blair Witch**, the executables from the **LGU Repack by Bladez1992 (Volumes I thru III)**, English (SHA-256 `c30b8ba3…` / `2b7d2c49…` / `a4f181f2…`, full hashes in the Portuguese section). The patcher checks SHA-256 first; any other executable (other languages, cracked/no-CD, other revisions or repacks) is refused without changing anything. There are no plans to test every executable out there.
 
 **Blair Witch Volume I, II and III** (same engine, English versions) are supported since 1.6: put `NocturneFix.exe` in the volume's folder and run it. It patches the exe (8-bit crash, timer/slow loads, 60 FPS limiter, resolution menu up to 1920×1200, closing the window now quits instead of leaving the game running invisibly, no crash when a voice line is replayed before it ends) and installs a Blair Witch build of the Direct3D 9 renderer **as `tridx7.dll`** (the game rewrites `rendererDLLPath` to `tridx7.dll`), which also fixes black characters under Wine. Originals are kept as `.orig`. Tested on Linux/Wine only.
 
