@@ -1,19 +1,19 @@
 .intel_syntax noprefix
 .code32
 .text
-.set tab, 0x587508
-.set s_user32, 0x587563
-.set s_gsm, 0x58756e
+.set tab, A_TAB
+.set s_user32, A_SU32
+.set s_gsm, A_SGSM
 # botão de resolução (case 0) reescrito em 0x4cfab1, sobre o ramo morto do case 0 original:
 # percorre a tabela, pulando o que não cabe na tela (EnumDisplaySettingsA) e >1024 linhas sem tridx9.dll
 cycle:
     push ebx
     push ebp
     push s_user32
-    call 0x552ba0            # LoadLibraryA
+    call A_LOADLIB            # LoadLibraryA
     push s_gsm
     push eax
-    call 0x552bb0            # GetProcAddress("EnumDisplaySettingsA")
+    call A_GETPROC            # GetProcAddress("EnumDisplaySettingsA")
     add esp, 12
     sub esp, 156             # DEVMODEA
     mov dword ptr [esp+36], 156   # dmSize=156, dmDriverExtra=0
@@ -24,7 +24,7 @@ cycle:
     mov ebx, dword ptr [esp+108]  # dmPelsWidth
     mov ebp, dword ptr [esp+112]  # dmPelsHeight
     add esp, 156
-    mov edx, dword ptr [0x5b8094]
+    mov edx, dword ptr [A_CFG]
     lea edi, [tab]
     or esi, -1
     xor eax, eax
@@ -39,7 +39,7 @@ cycle:
     cmp al, 9
     jb 1b
     push 9                   # tentativas
-3:  cmp dword ptr [0x1cc3b2c], 1
+3:  cmp dword ptr [A_DIR], 1
     je 4f
     inc esi
     cmp esi, 9
@@ -58,7 +58,7 @@ cycle:
     ja 6f
     cmp ecx, 1024
     jbe 7f
-    cmp byte ptr [0x5bfb95], 0x39   # tridx9.dll
+    cmp byte ptr [A_RDLL5], 0x39   # tridx9.dll
     je 7f
 6:  dec dword ptr [esp]
     jnz 3b
@@ -68,4 +68,4 @@ cycle:
 8:  pop eax
     pop ebp
     pop ebx
-    jmp 0x4cf821
+    jmp A_SWITCH_END

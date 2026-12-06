@@ -1,6 +1,9 @@
 /*
- * NocturneFix - correções para Nocturne (1999, Terminal Reality) v1.0
+ * NocturneFix - correções para Nocturne (1999, Terminal Reality)
  * Roda no Windows e no Linux (Wine). Sem runtime C: só API Win32.
+ *
+ *  0) atualiza o jogo para a v1.00.52 = patch oficial (nocpatch2, jan/2000: scripts da história, som ambiente
+ *     do Ato 1, mixagem de som), embutido como deltas próprios verificados por SHA-256 (sem o instalador/RTPatch)
  *
  *  1) primária 8bpp sem DDSCAPS_3DDEVICE (crash em setpal em drivers modernos/Wine)
  *  2) timer QPC absoluto (o original truncava deltas -> loadings/transições lentíssimos)
@@ -38,6 +41,16 @@ DECL DWORD GetLastError(void);
 DECL BOOL SetConsoleOutputCP(u32);
 DECL void ExitProcess(u32);
 DECL BOOL CreateDirectoryA(const char *, void *);
+DECL HANDLE FindResourceA(HANDLE, const char *, const char *);
+DECL HANDLE LoadResource(HANDLE, HANDLE);
+DECL void *LockResource(HANDLE);
+DECL DWORD SizeofResource(HANDLE, HANDLE);
+DECL BOOL DeleteFileA(const char *);
+DECL BOOL MoveFileA(const char *, const char *);
+DECL BOOL VirtualFree(void *, unsigned long, DWORD);
+DECL DWORD GetFullPathNameA(const char *, DWORD, char *, char **);
+DECL int MultiByteToWideChar(u32, DWORD, const char *, int, unsigned short *, int);
+DECL int WideCharToMultiByte(u32, DWORD, const unsigned short *, int, char *, int, const char *, BOOL *);
 /* user32 */
 DECL int GetSystemMetrics(int);
 /* advapi32 */
@@ -72,6 +85,11 @@ static void utoa(unsigned v, char *o) { char t[12]; int i = 0; do t[i++] = '0' +
 
 static HANDLE out;
 static void p(const char *s) { DWORD w; WriteFile(out, s, slen(s), &w, 0); }
+/* caminhos vêm na página ANSI; o console está em UTF-8 */
+static void pa(const char *s) {
+    static unsigned short w[700]; static char u[2100];
+    if (MultiByteToWideChar(0 /*CP_ACP*/, 0, s, -1, w, 700) && WideCharToMultiByte(65001, 0, w, -1, u, sizeof u, 0, 0)) p(u); else p(s);
+}
 static void pause_exit(u32 code) {
     char b[8]; DWORD r; p("\r\nPressione Enter para sair / Press Enter to exit...");
     ReadFile(GetStdHandle((DWORD)-10), b, sizeof b, &r, 0); ExitProcess(code);
@@ -199,50 +217,128 @@ static void configure_wine(void) {
     }
 }
 
+/* ---------- patch oficial 1.00.52: deltas próprios (tools/mk_v52delta.py), sem o RTPatch ---------- */
+/* aplica um delta ('C' off len | 'A' len bytes | 'E'); devolve 0 se malformado */
+static int undelta(const u8 *old, u32 on, const u8 *d, u32 dn, u8 *dst, u32 nn) {
+    u32 pos = 0, q = 0, o, l;
+    for (;;) {
+        if (q >= dn) return 0;
+        if (d[q] == 'E') return pos == nn;
+        if (d[q] == 'C') { if (q + 9 > dn) return 0; memcpy(&o, d + q + 1, 4); memcpy(&l, d + q + 5, 4); q += 9;
+            if (o > on || l > on - o || l > nn - pos) return 0; memcpy(dst + pos, old + o, l); pos += l; }
+        else if (d[q] == 'A') { if (q + 5 > dn) return 0; memcpy(&l, d + q + 1, 4); q += 5;
+            if (l > dn - q || l > nn - pos) return 0; memcpy(dst + pos, d + q, l); q += l; pos += l; }
+        else return 0;
+    }
+}
+/* devolve 1 se o nocturne.exe foi atualizado */
+static int apply_official(const char *dir, int skip_exe) {
+    HANDLE r = FindResourceA(0, (const char *)101, (const char *)10 /*RT_RCDATA*/);
+    const u8 *b = r ? LockResource(LoadResource(0, r)) : 0; u32 n, k, q = 8, sz = r ? SizeofResource(0, r) : 0; int exe_ok = 0;
+    if (!b || sz < 8 || !meq(b, (const u8 *)"NFD1", 4)) { p("[!]  Pacote do patch oficial ausente.\r\n"); return 0; }
+    memcpy(&n, b + 4, 4);
+    for (k = 0; k < n; k++) {
+        static char path[700], tmp[720]; const u8 *e = b + q; u32 nn, dn, on; u8 *old, *nw, dig[32]; const char *msg;
+        memcpy(&nn, e + 96, 4); memcpy(&dn, e + 100, 4); q += 104 + dn;
+        if (q > sz) { p("[!]  Pacote do patch oficial corrompido.\r\n"); return exe_ok; }
+        if (k == 0 && skip_exe) continue;
+        scpy(path, dir); scat(path, (const char *)e);
+        p("     "); p((const char *)e); p(": ");
+        if (!exists(path)) { p("ausente (instalação mínima), pulado\r\n"); continue; }
+        if (!(old = read_all(path, &on))) { p("não consegui ler\r\n"); continue; }
+        sha256(old, on, dig); msg = 0;
+        if (meq(dig, e + 64, 32)) msg = "já atualizado\r\n";
+        else if (!meq(dig, e + 32, 32)) msg = "versão diferente, mantido\r\n";
+        else if (!(nw = VirtualAlloc(0, nn + 16, 0x3000, 4))) msg = "sem memória\r\n";
+        else {
+            if (!undelta(old, on, e + 104, dn, nw, nn) || (sha256(nw, nn, dig), !meq(dig, e + 64, 32))) msg = "erro no delta, mantido\r\n";
+            else {
+                scpy(tmp, path); scat(tmp, ".nf_tmp");
+                if (!write_all(tmp, nw, nn)) msg = "sem permissão de escrita\r\n";
+                else if (!DeleteFileA(path) || !MoveFileA(tmp, path)) { DeleteFileA(tmp); msg = "não consegui substituir (em uso?)\r\n"; }
+                else msg = "atualizado\r\n";
+            }
+            VirtualFree(nw, 0, 0x8000);
+        }
+        VirtualFree(old, 0, 0x8000);
+        p(msg);
+        if (k == 0 && msg[0] == 'a' && msg[1] == 't') exe_ok = 1;
+    }
+    return exe_ok;
+}
+
+/* ---------- versões ---------- */
+#define NVER (sizeof VERSOES / sizeof VERSOES[0])
+/* devolve índice da versão e *st = 0 original, 1 já corrigido; -1 se desconhecido */
+static int which(const u8 *b, u32 n, int *st) {
+    u8 dig[32]; unsigned i; sha256(b, n, dig);
+    for (i = 0; i < NVER; i++) if (n == VERSOES[i].size) {
+        if (meq(dig, VERSOES[i].sha_orig, 32)) { *st = 0; return i; }
+        if (meq(dig, VERSOES[i].sha_patched, 32)) { *st = 1; return i; }
+    }
+    return -1;
+}
+static void fail_write(void) {
+    p("[x] Não consegui gravar na pasta do jogo (jogo aberto? sem permissão?).\r\n"
+      "    Feche o jogo ou execute como administrador / close the game or run as administrator.\r\n"); pause_exit(1);
+}
+
 void mainCRTStartup(void) {
-    char path[600], bak[620]; u8 dig[32], *b; u32 n, i;
+    static char path[600], bak[620], v10[620], dir[600]; u8 *b, *o; u32 n, on, i; int v, st, ov, ost;
     out = GetStdHandle((DWORD)-11); SetConsoleOutputCP(65001);
-    p("NocturneFix 1.4 - Nocturne (1999) v1.0\r\n"
-      "  crash 8 bits | timer/loadings | sem vídeo de abertura | 60 FPS | Direct3D 9 até 1920x1200\r\n\r\n");
+    p("NocturneFix 1.5 - Nocturne (1999)\r\n"
+      "  patch oficial 1.00.52 | crash 8 bits | timer/loadings | sem vídeo de abertura | 60 FPS | Direct3D 9 até 1920x1200\r\n\r\n");
 
     if (!locate(path)) { p("[x] nocturne.exe não encontrado / not found.\r\n"); pause_exit(1); }
-    p("[i]  "); p(path); p("\r\n");
+    { static char full[600]; if (GetFullPathNameA(path, sizeof full, full, 0)) scpy(path, full); }
+    p("[i]  "); pa(path); p("\r\n");
     if (!(b = read_all(path, &n))) { p("[x] Não consegui ler o arquivo / cannot read file.\r\n"); pause_exit(1); }
-    sha256(b, n, dig);
-
-    if (n == EXE_SIZE && !meq(dig, SHA_PATCHED, 32) && !meq(dig, SHA_ORIG, 32)) {
-        /* exe corrigido por uma versão anterior do fix: recomeça do backup original, se ele existir */
-        u8 *o; u32 on; u8 od[32];
-        scpy(bak, path); scat(bak, ".orig");
-        if (exists(bak) && (o = read_all(bak, &on)) && on == EXE_SIZE && (sha256(o, on, od), meq(od, SHA_ORIG, 32))) {
-            p("[i]  Versão anterior do fix detectada: atualizando a partir do nocturne.exe.orig\r\n");
-            b = o; memcpy(dig, od, 32);
+    scpy(dir, path); dirname_of(dir);
+    scpy(bak, path); scat(bak, ".orig"); scpy(v10, path); scat(v10, ".v10");
+    v = which(b, n, &st);
+    /* desconhecido: tenta o backup original */
+    if (v < 0 && exists(bak) && (o = read_all(bak, &on)) && (ov = which(o, on, &ost)) >= 0) {
+        p("[i]  Usando o backup nocturne.exe.orig\r\n"); b = o; n = on; v = ov; st = ost;
+        if (!write_all(path, b, n)) fail_write();
+    }
+    /* corrigido por uma versão anterior do fix (ou na v1.0): desfaz as correções em memória e recomeça */
+    if (v >= 0 && st == 1 && v != (int)NVER - 1) {
+        const VERSAO *V = &VERSOES[v]; u8 dig[32];
+        for (i = 0; i < V->count; i++) memcpy(b + V->p[i].off, V->p[i].o, V->p[i].len);
+        sha256(b, n, dig);
+        if (!meq(dig, V->sha_orig, 32)) { p("[x] Erro ao desfazer correções antigas.\r\n"); pause_exit(1); }
+        p("[i]  Exe corrigido por versão anterior do fix: atualizando\r\n");
+        st = 0; if (!write_all(path, b, n)) fail_write();
+    }
+    if (v < 0) {
+        p("[x] Versão não suportada: use o nocturne.exe do CD v1.0 (inglês) ou com o patch oficial 1.00.52.\r\n"
+          "    Unsupported version: use the original v1.0 (English) CD exe or the official 1.00.52 patch.\r\n");
+        pause_exit(1);
+    }
+    if (st == 0 && !exists(bak) && !CopyFileA(path, bak, 1)) fail_write();
+    if (st == 0 && v == 0) {
+        p("[..] Aplicando o patch oficial 1.00.52 (Gathering of Developers, 2000)...\r\n");
+        if (apply_official(dir, 0) && (o = read_all(path, &on)) && (ov = which(o, on, &ost)) == 1 && ost == 0) {
+            b = o; n = on; v = 1;
+            DeleteFileA(v10); MoveFileA(bak, v10); if (!CopyFileA(path, bak, 1)) fail_write();
+            p("[ok] Jogo atualizado para a v1.00.52. Exe v1.0 original: "); pa(v10); p("\r\n");
+        } else {
+            p("[!]  Exe não atualizado para a 1.00.52: seguindo na v1.0.\r\n");
         }
     }
-    if (n == EXE_SIZE && meq(dig, SHA_PATCHED, 32)) {
-        p("[ok] Executável já está corrigido / already patched.\r\n");
-    } else if (n == EXE_SIZE && meq(dig, SHA_ORIG, 32)) {
-        for (i = 0; i < sizeof PATCHES / sizeof PATCHES[0]; i++) {
-            if (!meq(b + PATCHES[i].off, PATCHES[i].o, PATCHES[i].len)) { p("[x] Bytes inesperados.\r\n"); pause_exit(1); }
-            memcpy(b + PATCHES[i].off, PATCHES[i].n, PATCHES[i].len);
+    if (st == 1) {
+        p("[ok] Executável "); p(VERSOES[v].nome); p(" já está corrigido / already patched.\r\n");
+        if (v == 1) { p("[..] Conferindo os arquivos do patch oficial 1.00.52 (atos instalados depois):\r\n"); apply_official(dir, 1); }
+    } else {
+        const VERSAO *V = &VERSOES[v]; u8 dig[32];
+        for (i = 0; i < V->count; i++) {
+            if (!meq(b + V->p[i].off, V->p[i].o, V->p[i].len)) { p("[x] Bytes inesperados.\r\n"); pause_exit(1); }
+            memcpy(b + V->p[i].off, V->p[i].n, V->p[i].len);
         }
         sha256(b, n, dig);
-        if (!meq(dig, SHA_PATCHED, 32)) { p("[x] Erro interno no patch.\r\n"); pause_exit(1); }
-        scpy(bak, path); scat(bak, ".orig");
-        if (!exists(bak) && !CopyFileA(path, bak, 1)) {
-            p("[x] Sem permissão para gravar na pasta do jogo.\r\n"
-              "    Execute como administrador / run as administrator.\r\n"); pause_exit(1);
-        }
-        if (!write_all(path, b, n)) {
-            p("[x] Não consegui gravar o nocturne.exe (jogo aberto? sem permissão?).\r\n"
-              "    Feche o jogo ou execute como administrador.\r\n"); pause_exit(1);
-        }
-        p("[ok] Patches aplicados. Backup: "); p(bak); p("\r\n");
-    } else {
-        p("[x] Versão não suportada: só o nocturne.exe do CD v1.0 (inglês) original.\r\n"
-          "    Unsupported version: only the original v1.0 (English) CD executable.\r\n"
-          "    Se já aplicou outro patch, restaure o original primeiro.\r\n");
-        pause_exit(1);
+        if (!meq(dig, V->sha_patched, 32)) { p("[x] Erro interno no patch.\r\n"); pause_exit(1); }
+        if (!write_all(path, b, n)) fail_write();
+        p("[ok] Correções aplicadas no exe "); p(V->nome); p(". Backup: "); pa(bak); p("\r\n");
     }
     configure_ini(path);
     configure_wine();

@@ -5,9 +5,12 @@
 *.dll
 *.exe
 src/fix/tridx9_dll.h
+# patch oficial 1.00.52 (deltas com dados do jogo): gerado fora do git
+*.bin
 # nunca versionar arquivos do jogo
 *.pod
 *.POD
 *.avi
 *.AVI
 nocturne.exe*
+__pycache__/

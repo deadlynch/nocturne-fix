@@ -90,3 +90,26 @@ O jogo carrega o renderizador pelo nome em `rendererDLLPath` e conversa com ele 
 - **Master Z na GPU:** Z em `D24X8` e cópias master como superfícies de profundidade, salvas e restauradas com `StretchRect` (o jogo sempre pede a tela inteira). Se o driver recusar a cópia de profundidade, volta ao `D16_LOCKABLE` + `memcpy`. Depois de um `Reset`, o master fica inválido até a próxima troca de câmera, e nesse intervalo o Z é só limpo. Chave: `d3d9ZGpu`.
 
 Os ~60 avisos por segundo `GL_INVALID_OPERATION ... required buffer is missing` no log do Wine vêm do menu 2D (DirectDraw de 8 bits do próprio exe, antes de o renderizador 3D existir) e são inofensivos.
+
+## 10. Patch oficial 1.00.52 integrado (v1.5)
+
+O patch oficial (`nocpatch2.exe`, 25/jan/2000, build 1.00.52) altera `nocturne.exe`, `tri3dfx.dll`, `ACT1.POD`, `ACT2.POD`, `ACT4.POD`, `act2snd.pod`, `enemy.pod` e `SOUND.POD` (este ganha ~1,9 MB: o som ambiente do Ato 1). É um instalador RTPatch 5.20 (Pocket Soft) com os dados do patch anexados após as seções do PE.
+
+**Por que o instalador trava no Wine:** ele ignora a pasta passada na linha de comando e varre todos os drives atrás do `nocturne.exe`. No Wine, `C:\users\<usuário>\Videos` e afins são links para o `$HOME`, e a varredura entra em caminhos com mais de 260 caracteres (ex.: `~/.local/share/containers/...`), estourando um buffer de `MAX_PATH` (falha de página com endereço de retorno em UTF-16, `0x0072007x`). Mesmo sem os links, varrer o `C:\windows` do Wine leva minutos.
+
+**Como o fix aplica:** sem RTPatch. Os arquivos da 1.0 e da 1.00.52 são comparados por `tools/mkdelta.py`, que gera um formato próprio: `C off len` (copia do arquivo antigo), `A len bytes` (insere) e `E` (fim), com casamento guloso e ressincronização por índice de blocos do arquivo antigo. `tools/mk_v52delta.py` junta os 8 deltas num pacote (`NFD1`: nome, SHA-256 antigo, SHA-256 novo, tamanho novo, delta), embutido no `NocturneFix.exe` como recurso `RCDATA` (~3,0 MB: exe 887 KB, SOUND.POD 2,09 MB, scripts ~23 KB). O aplicador em C confere limites de cada operação e o SHA-256 antes e depois, grava em `.nf_tmp` e só então substitui. Arquivo ausente (instalação mínima) é pulado; arquivo já atualizado é aceito; hash desconhecido (mod) é mantido. Com o exe já em 1.00.52 corrigido, rodar o fix de novo só confere e atualiza os PODs (atos instalados depois).
+
+Para obter os arquivos 1.00.52 uma vez (geração do pacote): rodar o `nocpatch2.exe` no Windows, ou no Wine chamando direto o motor dele: a `patchw32.dll` está embutida como recurso e os dados ficam após as seções (offset `0x33200`). `RTPatchApply32@12("\"pasta\" \"arquivo.rtp\"", callback, 1)` funciona se o callback responder `"Y"` ao pedido `0x13` (confirmar sistema encontrado; `parm[1]` = pasta) e devolver a pasta no `0x14`. O patch não pede senha.
+
+**Correções portadas para o exe 1.00.52** (`333e12d1…` → `0c999e5b…`): o código é praticamente o mesmo, mas tudo se deslocou (seções `AUTO` maior, `.idata`/`DGROUP` +0x1000, `.bss` reorganizada). Cada ponto foi achado por assinatura de bytes, com as posições relocadas (tabela `.reloc`) e os deslocamentos `rel32` de `call`/`jmp` mascarados, e conferido no disassembly. Os fontes de `src/asm/` agora usam símbolos `A_*`; `tools/mkcaves.py` monta as caves para cada versão, e montar para a 1.0 reproduz exatamente os bytes das versões anteriores.
+
+| | v1.0 | v1.00.52 |
+|---|---|---|
+| 1) `mov ebx,0x6218` (8 bpp) | `0x551e99` | `0x552fd9` |
+| 2) timer: push início / movs / add | `0x55769c` / `0x5578ce` / `0x557940` (início `0x2e05cb0`) | `0x55882c` / `0x558a5e` / `0x558ad0` (início `0x2de07d0`) |
+| 3) call playVideo | `0x4c8372` | `0x4c8bb2` |
+| 4) present / espera ativa | `0x552780` / `0x403fa1` | `0x553910` / `0x403fa1` |
+| 5) texto / tabela de salto / ramo morto | `0x4cf551` / `0x4cf280` / `0x4cfab1` | `0x4d0353` / `0x4d0050` / `0x4d08d5` |
+| 6) Skip cinematic | `0x49e0cc` | `0x49e3d0` |
+| caves (8 bpp / limitador / texto) | `0x573a80` / `0x573aa0` / `0x573b40` | `0x574c20` / `0x574c40` / `0x574ce0` |
+| configuração de vídeo / `rendererDLLPath` | `0x5b8094` / `0x5bfb90` | `0x5b9354` / `0x5c0e80` |

@@ -4,12 +4,13 @@ Correções não oficiais para **Nocturne** (1999, Terminal Reality) rodar bem e
 
 > 🇺🇸 English summary [below](#english).
 
-Um único executável (`NocturneFix.exe`, ~45 KB) que corrige o `nocturne.exe` original, instala um **renderizador Direct3D 9 novo** e configura o jogo. **Nenhum arquivo do jogo é distribuído aqui**: você precisa da sua própria cópia (CD original).
+Um único executável (`NocturneFix.exe`, ~3 MB) que **atualiza o jogo para a v1.00.52** (patch oficial de 2000, já embutido), corrige o `nocturne.exe`, instala um **renderizador Direct3D 9 novo** e configura o jogo. **O repositório não distribui arquivos do jogo**: você precisa da sua própria cópia (CD original).
 
 ## O que é corrigido
 
 | # | Problema | Correção |
 |---|----------|----------|
+| 0 | Jogo na v1.0, com bugs de script e sem o som ambiente do Ato 1 | aplica o **patch oficial 1.00.52** (Gathering of Developers, jan/2000): scripts da história que podiam travar (ex.: o Tommy preso no banco da igreja), som ambiente do Ato 1, mixagem de áudio. Não precisa baixar nem rodar o instalador antigo, que trava no Wine |
 | 1 | **Crash ao abrir** (Wine e drivers modernos): a tela de 8 bits é criada com a flag de 3D e o DirectDraw atual recusa | remove a flag 3D só nos modos de 8 bits |
 | 2 | **Carregamentos, menus e transições lentíssimos** (dezenas de segundos de tela preta) | conserta o relógio interno do jogo, que perdia tempo a cada consulta em CPUs rápidas |
 | 3 | Vídeo de abertura (quadrado preto em sistemas atuais) | vídeo de abertura removido, o jogo abre direto no menu |
@@ -45,9 +46,10 @@ d3d9Windowed=0   ; 1 = janela
 
 ## Requisitos
 
-- **Nocturne versão 1.0 do CD original, em inglês**: o `nocturne.exe` deve ter SHA-256
-  `216205a09fb00008b37f115820e82c588d083873a34164f41c4d353761a3a844`.
-  Outras versões (patch 1.1, outros idiomas) são recusadas sem alterar nada.
+- **Nocturne do CD original em inglês**, na versão **1.0** (`nocturne.exe` SHA-256
+  `216205a09fb00008b37f115820e82c588d083873a34164f41c4d353761a3a844`) ou já com o
+  **patch oficial 1.00.52** (`333e12d182294b13ded2ffca4c51828dff663c6c420a8c6c673efbae4b0d7325`).
+  Outras versões (outros idiomas) são recusadas sem alterar nada.
 - Windows 7 ou mais novo, ou Linux com Wine (testado com Wine 11).
 
 ## Como usar
@@ -61,7 +63,8 @@ d3d9Windowed=0   ; 1 = janela
 
 O NocturneFix:
 - confere o SHA-256 do `nocturne.exe` (detecta se já está corrigido);
-- salva o original como **`nocturne.exe.orig`**;
+- na v1.0, aplica o patch oficial 1.00.52 (8 arquivos, cada um conferido por SHA-256 antes e depois; arquivos ausentes numa instalação mínima ou alterados por mods ficam como estão). O exe da 1.0 é guardado como `nocturne.exe.v10`;
+- salva o exe oficial sem correções como **`nocturne.exe.orig`**;
 - aplica as correções;
 - instala o `tridx9.dll` (renderizador Direct3D 9) e configura o `system\nocturne.ini` para usá-lo;
 - no Wine, também define `csmt=0` (menos uso de CPU) e o driver gráfico `wayland,x11`.
@@ -70,7 +73,7 @@ O NocturneFix:
 
 Se algo der errado no 3D, o `tridx9.dll` grava um log em `tridx9.log` na pasta do jogo.
 
-**Atualizando de uma versão anterior:** é só rodar o `NocturneFix.exe` novo. Ele reconhece um exe corrigido por versão anterior e refaz tudo a partir do `nocturne.exe.orig`.
+**Atualizando de uma versão anterior:** é só rodar o `NocturneFix.exe` novo. Ele reconhece um exe corrigido por versão anterior, desfaz as correções antigas e atualiza tudo (inclusive para a 1.00.52). Instalou um ato depois (instalação mínima)? Rode o fix de novo para atualizar os arquivos dele.
 
 ### Observações para Windows
 
@@ -110,27 +113,31 @@ Não precisa de Windows nem de MinGW, só de LLVM no Linux e dos headers do Wind
 cd src && ./build.sh      # requer clang, lld, llvm (llvm-dlltool, llvm-rc) e wine (headers)
 ```
 
+O patch oficial entra como um pacote de deltas (`src/v52delta.bin`) que **não fica no repositório**, porque contém dados do jogo. Para gerá-lo, você precisa dos arquivos da 1.0 e dos mesmos arquivos já na 1.00.52: `tools/mk_v52delta.py pasta_1.0 pasta_1.00.52 src/v52delta.bin` (veja [`docs/TECNICO.md`](docs/TECNICO.md)).
+
 Nada usa runtime C: tudo chama a API Win32 e o Direct3D 9 diretamente.
 
-- [`src/fix/nocturnefix.c`](src/fix/nocturnefix.c): o patcher (embute o `tridx9.dll`).
-- [`src/fix/patchdata.h`](src/fix/patchdata.h): os bytes alterados no exe e os hashes.
+- [`src/fix/nocturnefix.c`](src/fix/nocturnefix.c): o patcher (embute o `tridx9.dll` e os deltas do patch oficial).
+- [`src/fix/patchdata.h`](src/fix/patchdata.h): os bytes alterados no exe (v1.0 e v1.00.52) e os hashes, gerado por `tools/gen_patchdata.py`.
 - [`src/tridx9/tridx9.c`](src/tridx9/tridx9.c): o renderizador Direct3D 9 (mesma interface `APIDLL*` do original).
 - [`src/asm/`](src/asm): código em assembly x86 injetado no exe (limitador de FPS, menu de resolução).
-- [`tools/patch_nocturne.py`](tools/patch_nocturne.py): versão de referência do patch em Python.
+- [`tools/patch_nocturne.py`](tools/patch_nocturne.py): versão de referência do patch em Python (as duas versões do exe); `tools/mkcaves.py` monta as caves de `src/asm/` por versão.
+- [`tools/mkdelta.py`](tools/mkdelta.py) / [`tools/mk_v52delta.py`](tools/mk_v52delta.py): formato de delta próprio usado para o patch oficial.
 
 Detalhes técnicos de cada bug e de cada endereço estão em [`docs/TECNICO.md`](docs/TECNICO.md).
 
 ## Aviso legal
 
-Projeto de fã, sem relação com a Terminal Reality, a Gathering of Developers ou os atuais detentores dos direitos. *Nocturne* é propriedade dos respectivos donos. Este repositório contém apenas o patcher (licença MIT) e **não distribui nenhum arquivo do jogo**: use apenas com uma cópia que você possua.
+Projeto de fã, sem relação com a Terminal Reality, a Gathering of Developers ou os atuais detentores dos direitos. *Nocturne* é propriedade dos respectivos donos. Este repositório contém apenas o patcher (licença MIT) e **não distribui nenhum arquivo do jogo**. O executável publicado inclui, como deltas, as alterações do patch oficial 1.00.52, distribuído gratuitamente pela Gathering of Developers em 2000. Use apenas com uma cópia que você possua.
 
 ---
 
 ## English
 
-**NocturneFix** is a small (~45 KB) single-file patcher for **Nocturne (1999)** v1.0 (original English CD, `nocturne.exe` SHA-256 `216205a0…3a844`). It runs natively on **Windows** and on **Linux through Wine**.
+**NocturneFix** is a single-file patcher (~3 MB) for **Nocturne (1999)**, original English CD, v1.0 (`nocturne.exe` SHA-256 `216205a0…3a844`) or official patch 1.00.52 (`333e12d1…7325`). It runs natively on **Windows** and on **Linux through Wine**.
 
 **Fixes:**
+0. **Official 1.00.52 patch built in** (Gathering of Developers, Jan 2000): story script fixes, Act 1 ambient sound, audio mixing. Applied by the patcher itself (no need for the old installer, which crashes under Wine), with SHA-256 checks on every file; missing (minimal install) or modded files are left alone.
 1. Crash on startup with modern DirectDraw/Wine (8-bit primary surface created with `DDSCAPS_3DDEVICE`).
 2. Extremely slow loads, menus and transitions: the game's QPC timer dropped the fractional part on every call, so the clock nearly stopped on fast CPUs.
 3. Intro video removed.
@@ -140,9 +147,9 @@ Projeto de fã, sem relação com a Terminal Reality, a Gathering of Developers 
 7. **New Direct3D 9 renderer (`tridx9.dll`)** written from scratch to replace the original DirectX 7 one, removing its 1024-line limit: the game runs at up to **1920×1200** (the cap comes from the game executable's own 1200-row tables).
 8. Better image out of the box: the 640×480 pre-rendered backgrounds are upscaled with bicubic + adaptive sharpening (AMD CAS style), plus 16x anisotropic filtering and vsync. Optional `d3d9Sharpen`/`d3d9Upscale`/`d3d9Aniso`/`d3d9VSync` keys in `system\render.ini`.
 
-Running a newer `NocturneFix.exe` over an older install upgrades it automatically. The renderer also recovers from Direct3D 9 device loss (alt-tab) and keeps CPU usage on par with the original renderer.
+Running a newer `NocturneFix.exe` over an older install upgrades it automatically (including to 1.00.52). The renderer also recovers from Direct3D 9 device loss (alt-tab) and keeps CPU usage on par with the original renderer.
 
-**Usage:** download `NocturneFix.exe` from [Releases](../../releases/latest), put it in the game folder and run it (Linux: `wine NocturneFix.exe` using the game's prefix). The original executable is kept as `nocturne.exe.orig`; the patcher installs `tridx9.dll` and sets the resolution from your screen. On Wine it also sets `csmt=0` and the `wayland,x11` graphics driver. `tridx9.dll` has been tested on Linux/Wine only so far; device-loss recovery (alt-tab) is implemented but has only been exercised with a forced-reset test, so Windows reports are welcome.
+**Usage:** download `NocturneFix.exe` from [Releases](../../releases/latest), put it in the game folder and run it (Linux: `wine NocturneFix.exe` using the game's prefix). The official executable without fixes is kept as `nocturne.exe.orig` (and the 1.0 one as `nocturne.exe.v10`); the patcher installs `tridx9.dll` and sets the resolution from your screen. On Wine it also sets `csmt=0` and the `wayland,x11` graphics driver. `tridx9.dll` has been tested on Linux/Wine only so far; device-loss recovery (alt-tab) is implemented but has only been exercised with a forced-reset test, so Windows reports are welcome.
 
 **Build:** `cd src && ./build.sh` (clang + lld + llvm + Wine headers, no MinGW needed).
 

@@ -18,3 +18,13 @@ GetLastError@0
 SetConsoleOutputCP@4
 ExitProcess@4
 CreateDirectoryA@8
+FindResourceA@12
+LoadResource@8
+LockResource@4
+SizeofResource@8
+DeleteFileA@4
+MoveFileA@8
+GetFullPathNameA@16
+MultiByteToWideChar@24
+WideCharToMultiByte@32
+VirtualFree@12

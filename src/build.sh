@@ -2,8 +2,12 @@
 # Compila tridx9.dll e NocturneFix.exe no Linux, sem MinGW.
 # Requer: clang, lld (lld-link), llvm (llvm-dlltool, llvm-rc) e os headers do Windows que vêm com o Wine
 # (/usr/include/wine/windows), usados para o d3d9.h.
+# O patch oficial 1.00.52 entra como pacote de deltas (não versionado, gerado por tools/mk_v52delta.py):
+#   V52DELTA=/caminho/v52delta.bin ./build.sh   (padrão: src/v52delta.bin)
 set -e; cd "$(dirname "$0")"
 WINEINC=${WINEINC:-/usr/include/wine}
+V52DELTA=${V52DELTA:-v52delta.bin}
+[ -f "$V52DELTA" ] || { echo "falta o v52delta.bin (patch oficial 1.00.52): gere com tools/mk_v52delta.py ou defina V52DELTA="; exit 1; }
 
 echo "== tridx9.dll (renderizador Direct3D 9)"
 ( cd tridx9
@@ -19,6 +23,8 @@ b = open('tridx9/tridx9.dll', 'rb').read()
 rows = ',\n'.join(','.join(str(x) for x in b[i:i+40]) for i in range(0, len(b), 40))
 open('fix/tridx9_dll.h', 'w').write('/* tridx9.dll embutido (gerado por build.sh) */\nstatic const unsigned char TRIDX9_DLL[%d]={\n%s};\n' % (len(b), rows))
 PY
+
+cp "$V52DELTA" fix/v52delta.bin
 
 echo "== NocturneFix.exe"
 ( cd fix

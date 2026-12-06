@@ -1,7 +1,9 @@
 1 24 "app.manifest"
+/* patch oficial 1.00.52 como deltas próprios (tools/mk_v52delta.py) */
+101 RCDATA "v52delta.bin"
 1 VERSIONINFO
-FILEVERSION 1,4,0,0
-PRODUCTVERSION 1,4,0,0
+FILEVERSION 1,5,0,0
+PRODUCTVERSION 1,5,0,0
 FILEOS 0x4
 FILETYPE 0x1
 BEGIN
@@ -11,7 +13,7 @@ BEGIN
     BEGIN
       VALUE "FileDescription", "NocturneFix - correcoes para Nocturne (1999)"
       VALUE "ProductName", "NocturneFix"
-      VALUE "FileVersion", "1.4"
+      VALUE "FileVersion", "1.5"
       VALUE "OriginalFilename", "NocturneFix.exe"
     END
   END
