@@ -36,3 +36,31 @@ Ferramentas usadas na análise: Ghidra 12.1, objdump, perf e os traces do Wine (
 - Com `useDirect3D=0` (renderizador por software), o código das opções (`0x4cf2b0`) força 640×480 sempre que a altura passa de 480. O mesmo vale para o `trid3d.dll` (DirectX 5).
 - Com `useDirect3D=1` + `tridx6.dll`/`tridx7.dll`, a resolução do ini é respeitada, mas **até 1024 linhas**: `APIDLLsetVideoMode` copia uma dword por linha para um array fixo de 1024 entradas em `0x10225848`. Com 1200 linhas ele sobrescreve `0x10226a48` (`masterZBufferCount`), e a rotina de limpeza (`0x10002370`) crasha em `0x10002423`.
 - O primeiro uso (`firstTimeFlag=1`) reseta a configuração para 640×480 em software (`0x4c8532`), por isso o NocturneFix grava `firstTimeFlag=0`.
+
+## 5. Menu de resolução (v1.1)
+
+- **Texto:** a cadeia de `if` que escolhia entre sete strings fixas ("Resolution : 320x240" … "1280x1024", com "320x240" como padrão) foi trocada: `0x4cf551` desvia para `0x573b40`, que chama `sprintf(0x1cc3b50, "Resolution : %dx%d", w, h)` (`0x562af0`) e volta em `0x4cf580`.
+- **Botão:** a entrada 0 da tabela do switch (`0x4cf280`) aponta para um código novo em `0x4cfab1`, escrito sobre o ramo morto do `case 0` original (`0x4cfab1`–`0x4cfc3e`, alcançável só dele). Ele percorre a tabela `640×480 … 1920×1200`, pulando:
+  - modos maiores que o desktop. O tamanho vem de `EnumDisplaySettingsA(ENUM_REGISTRY_SETTINGS)`; o `GetSystemMetrics` não serve, porque devolveria o modo atual do menu (640×480). Um modo que a tela não suporta faz o exe cair para 640×480, porque ele mesmo chama `SetDisplayMode` antes do renderizador.
+  - modos acima de 1024 linhas quando o renderizador não é o `tridx9.dll`.
+- A tabela, o formato e as strings `user32.dll`/`EnumDisplaySettingsA` são gravados sobre as strings antigas em `0x587508` (seção `DGROUP`), que ficam sem uso.
+- **Teto de 1200 linhas:** o exe tem duas tabelas de ponteiros de linha (`0x1bd0fa0` e `0x1bd2260`) com 1200 entradas cada, preenchidas pela troca de modo (`0x551cc0`).
+
+## 6. tridx9.dll: renderizador Direct3D 9
+
+O jogo carrega o renderizador pelo nome em `rendererDLLPath` e conversa com ele por 37 funções `APIDLL*` (cdecl). O `tridx9.dll` reimplementa todas, a partir da análise do `tridx7.dll` (DirectX 7):
+
+| Original (DX7) | tridx9 (DX9) |
+|---|---|
+| `D3DTLVERTEX` (FVF `0x1c4`) + `DrawIndexedPrimitive` em lotes de até `0x3e76` vértices | mesmo FVF, `DrawIndexedPrimitiveUP` |
+| render states do D3D7 | 18 IDs idênticos repassados; `TEXTUREADDRESS`, filtros e `TEXTUREMAPBLEND` viram sampler/texture-stage states |
+| texturas 8 bits + paleta RGB (+ alfa opcional), cache por nome (objeto do jogo `+8`) | conversão para `A8R8G8B8` com mipmaps 2×2, cache por nome |
+| hold buffer 640×480 (fundos pré-renderizados) + `Blt` esticado | superfície offscreen + `StretchRect` |
+| `lockFrame`: ponteiros de linha do backbuffer escritos na tabela do jogo (HUD pela CPU) | backbuffer `LOCKABLE` |
+| master Z: `Blt` do Z-buffer salvo, restaurado todo quadro | `D3DFMT_D16_LOCKABLE` + `memcpy` |
+| cópia da tabela de linhas num array fixo de 1024 (o limite original) | alocada dinamicamente |
+
+**Detalhes que importam:**
+- **Handshake:** o exe confere a struct devolvida por `APIDLLInformation` (`0x531e80`): `+0x200 = 0x0100`, `+0x204 = 1`, `+0x208` com bit 0 e `+0x20c = 0x10`. Sem isso ele descarta o DLL e cai no renderizador por software em 640×480.
+- O device é criado com `D3DCREATE_FPU_PRESERVE`. Sem isso o D3D9 reduz a precisão da FPU e quebra a matemática em `double` do jogo, inclusive o timer.
+- Partículas e linhas (`addParticle`, `add3dLine` e os `flush`) já eram vazias no original.

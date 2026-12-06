@@ -4,7 +4,7 @@ Correções não oficiais para **Nocturne** (1999, Terminal Reality) rodar bem e
 
 > 🇺🇸 English summary [below](#english).
 
-Um único executável (`NocturneFix.exe`, ~10 KB) que corrige o `nocturne.exe` original e configura o jogo. **Nenhum arquivo do jogo é distribuído aqui**: você precisa da sua própria cópia (CD original).
+Um único executável (`NocturneFix.exe`, ~45 KB) que corrige o `nocturne.exe` original, instala um **renderizador Direct3D 9 novo** e configura o jogo. **Nenhum arquivo do jogo é distribuído aqui**: você precisa da sua própria cópia (CD original).
 
 ## O que é corrigido
 
@@ -14,18 +14,22 @@ Um único executável (`NocturneFix.exe`, ~10 KB) que corrige o `nocturne.exe` o
 | 2 | **Carregamentos, menus e transições lentíssimos** (dezenas de segundos de tela preta) | conserta o relógio interno do jogo, que perdia tempo a cada consulta em CPUs rápidas |
 | 3 | Vídeo de abertura (quadrado preto em sistemas atuais) | vídeo de abertura removido, o jogo abre direto no menu |
 | 4 | **CPU/GPU no máximo e ventoinhas a toda** em um jogo de 1999 | limitador de **60 FPS** e esperas que cedem a CPU (no teste: menu de 41 W/100 °C para 9 W/61 °C) |
-| + | Preso em **640×480** | ativa o 3D por hardware (DirectX 7) e escolhe a resolução pela proporção da tela |
+| 5 | Menu de opções só oferecia até 1280×1024 (e mostrava "320×240" para qualquer outra) | lista **640×480 até 1920×1200**, só as que cabem no seu monitor |
+| + | Preso em **640×480** e limitado a **1024 linhas** | **`tridx9.dll`**: renderizador **Direct3D 9** escrito do zero no lugar do original (DirectX 7). Roda até **1920×1200** |
 
-Resolução escolhida automaticamente (o motor suporta no máximo **1024 linhas**):
+A resolução inicial é escolhida pela sua tela: a maior da lista que cabe nela com a mesma proporção (por exemplo 1920×1080 num monitor Full HD). Dá para trocar no jogo em **Options → Graphic options → Resolution**.
 
-| Tela | Resolução do jogo |
-|------|-------------------|
-| 16:9 | 1600×900 |
-| 16:10 | 1440×900 |
-| 4:3 | 1280×960 |
-| 5:4 | 1280×1024 |
+| Lista do menu | |
+|---|---|
+| 640×480, 800×600, 1024×768, 1280×1024, 1440×900, 1600×900 | qualquer renderizador |
+| 1680×1050, 1920×1080, 1920×1200 | só com o `tridx9.dll` (Direct3D 9) |
 
-O menu principal é uma imagem 2D fixa de 640×480 (4:3), então nele aparecem faixas laterais em telas widescreen. No jogo, não.
+O teto é **1920×1200** porque o próprio executável do jogo guarda tabelas de linhas com 1200 posições.
+
+**Limitações conhecidas:**
+- Os cenários são **imagens pré-renderizadas de 640×480** do jogo original: em resolução alta os personagens e objetos 3D ficam nítidos, mas o fundo fica suavizado. Nenhum renderizador muda isso.
+- Menus e legendas desenhados pelo jogo continuam no tamanho de pixel original e ficam pequenos em resolução alta (igual ao renderizador original).
+- O menu principal é uma imagem 2D fixa de 640×480 (4:3), então nele aparecem faixas laterais em telas widescreen. No jogo, não.
 
 ## Requisitos
 
@@ -46,16 +50,19 @@ O menu principal é uma imagem 2D fixa de 640×480 (4:3), então nele aparecem f
 O NocturneFix:
 - confere o SHA-256 do `nocturne.exe` (detecta se já está corrigido);
 - salva o original como **`nocturne.exe.orig`**;
-- aplica as correções e configura o `system\nocturne.ini`;
+- aplica as correções;
+- instala o `tridx9.dll` (renderizador Direct3D 9) e configura o `system\nocturne.ini` para usá-lo;
 - no Wine, também define `csmt=0` (menos uso de CPU) e o driver gráfico `wayland,x11`.
 
-**Para desfazer:** apague o `nocturne.exe` e renomeie `nocturne.exe.orig` para `nocturne.exe`.
+**Para desfazer:** apague o `nocturne.exe` e renomeie `nocturne.exe.orig` para `nocturne.exe`. Para voltar só ao renderizador original (DirectX 7), troque `rendererDLLPath=tridx9.dll` por `rendererDLLPath=tridx7.dll` em `system\nocturne.ini` e use uma resolução de até 1024 linhas.
+
+Se algo der errado no 3D, o `tridx9.dll` grava um log em `tridx9.log` na pasta do jogo.
 
 ### Observações para Windows
 
 - Se o jogo estiver em `C:\Program Files`, o Windows pedirá permissão de administrador (UAC). Isso é necessário para gravar na pasta.
 - Executáveis pequenos e desconhecidos às vezes geram alerta de antivírus/SmartScreen. O código-fonte completo está em [`src/`](src) e você pode compilar o seu próprio (veja abaixo).
-- Se o 3D apresentar falhas no Windows 10/11, o [dgVoodoo2](https://dege.freeweb.hu/dgVoodoo2/) costuma resolver problemas de DirectX 7 em jogos antigos.
+- **O `tridx9.dll` foi testado no Linux (Wine), ainda não num Windows real.** Evite alt-tab durante o jogo: a recuperação de "dispositivo perdido" do Direct3D 9 ainda não está implementada. Para rodar em janela, adicione `d3d9Windowed=1` na seção `[Graphics]` de `system\render.ini`.
 
 ### Instalação no Linux
 
@@ -83,17 +90,18 @@ Em desktops **Wayland**, o Wine usa o driver Wayland (configurado pelo fix), que
 
 ## Compilar
 
-Não precisa de Windows nem de MinGW, só de LLVM no Linux:
+Não precisa de Windows nem de MinGW, só de LLVM no Linux e dos headers do Windows que vêm com o Wine (para o `d3d9.h`):
 
 ```bash
-cd src && ./build.sh      # requer clang, lld e llvm (llvm-dlltool, llvm-rc)
+cd src && ./build.sh      # requer clang, lld, llvm (llvm-dlltool, llvm-rc) e wine (headers)
 ```
 
-O executável não usa runtime C: chama a API Win32 diretamente.
+Nada usa runtime C: tudo chama a API Win32 e o Direct3D 9 diretamente.
 
-- [`src/nocturnefix.c`](src/nocturnefix.c): o patcher.
-- [`src/patchdata.h`](src/patchdata.h): os 175 bytes alterados (17 trechos) e os hashes.
-- [`src/cave.s`](src/cave.s): limitador de FPS em assembly x86, montado em `0x573aa0`.
+- [`src/fix/nocturnefix.c`](src/fix/nocturnefix.c): o patcher (embute o `tridx9.dll`).
+- [`src/fix/patchdata.h`](src/fix/patchdata.h): os bytes alterados no exe e os hashes.
+- [`src/tridx9/tridx9.c`](src/tridx9/tridx9.c): o renderizador Direct3D 9 (mesma interface `APIDLL*` do original).
+- [`src/asm/`](src/asm): código em assembly x86 injetado no exe (limitador de FPS, menu de resolução).
 - [`tools/patch_nocturne.py`](tools/patch_nocturne.py): versão de referência do patch em Python.
 
 Detalhes técnicos de cada bug e de cada endereço estão em [`docs/TECNICO.md`](docs/TECNICO.md).
@@ -106,17 +114,18 @@ Projeto de fã, sem relação com a Terminal Reality, a Gathering of Developers 
 
 ## English
 
-**NocturneFix** is a tiny (~10 KB) single-file patcher for **Nocturne (1999)** v1.0 (original English CD, `nocturne.exe` SHA-256 `216205a0…3a844`). It runs natively on **Windows** and on **Linux through Wine**.
+**NocturneFix** is a small (~45 KB) single-file patcher for **Nocturne (1999)** v1.0 (original English CD, `nocturne.exe` SHA-256 `216205a0…3a844`). It runs natively on **Windows** and on **Linux through Wine**.
 
 **Fixes:**
 1. Crash on startup with modern DirectDraw/Wine (8-bit primary surface created with `DDSCAPS_3DDEVICE`).
 2. Extremely slow loads, menus and transitions: the game's QPC timer dropped the fractional part on every call, so the clock nearly stopped on fast CPUs.
 3. Intro video removed.
 4. No frame limit and busy-waiting everywhere: adds a **60 FPS limiter** and yielding waits (menu went from 41 W/100 °C to 9 W/61 °C in testing).
-5. Enables hardware 3D (DirectX 7) and picks a resolution matching your screen's aspect ratio (the engine is limited to 1024 lines).
+5. Options menu now lists 640×480 up to 1920×1200 (filtered by your desktop size).
+6. **New Direct3D 9 renderer (`tridx9.dll`)** written from scratch to replace the original DirectX 7 one, removing its 1024-line limit: the game runs at up to **1920×1200** (the cap comes from the game executable's own 1200-row tables). The pre-rendered 640×480 backgrounds are still upscaled.
 
-**Usage:** download `NocturneFix.exe` from [Releases](../../releases/latest), put it in the game folder and run it (Linux: `wine NocturneFix.exe` using the game's prefix). The original executable is kept as `nocturne.exe.orig`. On Wine it also sets `csmt=0` and the `wayland,x11` graphics driver.
+**Usage:** download `NocturneFix.exe` from [Releases](../../releases/latest), put it in the game folder and run it (Linux: `wine NocturneFix.exe` using the game's prefix). The original executable is kept as `nocturne.exe.orig`; the patcher installs `tridx9.dll` and sets the resolution from your screen. On Wine it also sets `csmt=0` and the `wayland,x11` graphics driver. `tridx9.dll` has been tested on Linux/Wine only so far; avoid alt-tab on Windows (device-loss recovery isn't implemented yet).
 
-**Build:** `cd src && ./build.sh` (clang + lld + llvm, no MinGW needed).
+**Build:** `cd src && ./build.sh` (clang + lld + llvm + Wine headers, no MinGW needed).
 
 No game files are distributed. Use your own legally owned copy.

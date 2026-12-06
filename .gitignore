@@ -2,11 +2,12 @@
 *.lib
 *.exp
 *.res
-src/NocturneFix.exe
+*.dll
+*.exe
+src/fix/tridx9_dll.h
 # nunca versionar arquivos do jogo
 *.pod
 *.POD
 *.avi
 *.AVI
 nocturne.exe*
-tri*.dll

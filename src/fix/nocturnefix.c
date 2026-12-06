@@ -6,7 +6,9 @@
  *  2) timer QPC absoluto (o original truncava deltas -> loadings/transições lentíssimos)
  *  3) sem vídeo de abertura
  *  4) limitador de 60 FPS + Sleep nas esperas ativas (CPU/GPU no máximo à toa)
- *  + nocturne.ini: 3D por hardware (DX7), resolução pela proporção da tela (máx. 1024 linhas)
+ *  5) menu de opções lista resoluções altas (até 1920x1200, filtradas pelo desktop)
+ *  + tridx9.dll: renderizador Direct3D 9 próprio (substitui o tridx7 DX7; sem limite de 1024 linhas)
+ *  + nocturne.ini: 3D por hardware via tridx9, resolução pela tela
  *  + Wine: csmt=0
  */
 typedef unsigned char u8; typedef unsigned int u32; typedef unsigned long long u64;
@@ -53,6 +55,7 @@ DECL BOOL GetOpenFileNameA(OPENFILENAMEA *);
 #define HKCU ((HANDLE)(unsigned long)0x80000001)
 
 #include "patchdata.h"
+#include "tridx9_dll.h"
 
 /* ---------- utilidades sem CRT ---------- */
 void *memset(void *d, int c, unsigned n) { u8 *p = d; while (n--) *p++ = (u8)c; return d; }
@@ -147,24 +150,32 @@ static int locate(char *path) {
 }
 
 /* ---------- ini ---------- */
+static const unsigned RES[][2] = { {640,480},{800,600},{1024,768},{1280,1024},{1440,900},{1600,900},{1680,1050},{1920,1080},{1920,1200} };
 static void configure_ini(const char *exe_path) {
-    char ini[600], sys[600], wx[12], hy[12]; const char *w = "1440", *h = "900", *desc;
-    int sw = GetSystemMetrics(0), sh = GetSystemMetrics(1), r = sh ? sw * 100 / sh : 160;
-    if (r >= 170)      { w = "1600"; h = "900";  desc = "16:9"; }
-    else if (r >= 150) { w = "1440"; h = "900";  desc = "16:10"; }
-    else if (r >= 130) { w = "1280"; h = "960";  desc = "4:3"; }
-    else               { w = "1280"; h = "1024"; desc = "5:4"; }
+    char ini[600], sys[600], wx[12], hy[12], dll[600]; int sw = GetSystemMetrics(0), sh = GetSystemMetrics(1), i, pick = -1;
+    unsigned dr = sh ? (unsigned)sw * 1000 / sh : 1600;
+    /* maior resolução da lista que cabe na tela com a mesma proporção; senão a maior que cabe */
+    for (i = 8; i >= 0 && pick < 0; i--) {
+        unsigned r = RES[i][0] * 1000 / RES[i][1];
+        if ((int)RES[i][0] <= sw && (int)RES[i][1] <= sh && (r > dr ? r - dr : dr - r) <= 40) pick = i;
+    }
+    for (i = 8; i >= 0 && pick < 0; i--) if ((int)RES[i][0] <= sw && (int)RES[i][1] <= sh) pick = i;
+    if (pick < 0) pick = 0;
+    /* renderizador Direct3D 9 */
+    scpy(dll, exe_path); dirname_of(dll); scat(dll, "tridx9.dll");
+    if (!write_all(dll, TRIDX9_DLL, sizeof TRIDX9_DLL)) { p("[x] Não consegui gravar o tridx9.dll.\r\n"); pause_exit(1); }
+    p("[ok] tridx9.dll (renderizador Direct3D 9) instalado\r\n");
     scpy(sys, exe_path); dirname_of(sys); scat(sys, "system"); CreateDirectoryA(sys, 0);
     scpy(ini, sys); scat(ini, "\\nocturne.ini");
+    utoa(RES[pick][0], wx); utoa(RES[pick][1], hy);
     WritePrivateProfileStringA("Graphics", "useDirect3D", "1", ini);
-    WritePrivateProfileStringA("Graphics", "rendererDLLPath", "tridx7.dll", ini);
-    WritePrivateProfileStringA("Graphics", "gamePIXX", w, ini);
-    WritePrivateProfileStringA("Graphics", "gamePIXY", h, ini);
+    WritePrivateProfileStringA("Graphics", "rendererDLLPath", "tridx9.dll", ini);
+    WritePrivateProfileStringA("Graphics", "gamePIXX", wx, ini);
+    WritePrivateProfileStringA("Graphics", "gamePIXY", hy, ini);
     WritePrivateProfileStringA("Graphics", "gameBPP", "32", ini);
     WritePrivateProfileStringA("Graphics", "firstTimeFlag", "0", ini); /* senão o 1º uso volta p/ 640x480 software */
-    utoa(sw, wx); utoa(sh, hy);
-    p("[ok] nocturne.ini: 3D por hardware (DirectX 7), "); p(w); p("x"); p(h);
-    p(" (tela "); p(wx); p("x"); p(hy); p(", "); p(desc); p(")\r\n");
+    p("[ok] nocturne.ini: Direct3D 9, "); p(wx); p("x"); p(hy);
+    utoa(sw, wx); utoa(sh, hy); p(" (tela "); p(wx); p("x"); p(hy); p(") - mude em Options > Graphic options\r\n");
 }
 
 /* ---------- Wine ---------- */
@@ -188,8 +199,8 @@ static void configure_wine(void) {
 void mainCRTStartup(void) {
     char path[600], bak[620]; u8 dig[32], *b; u32 n, i;
     out = GetStdHandle((DWORD)-11); SetConsoleOutputCP(65001);
-    p("NocturneFix 1.0 - Nocturne (1999) v1.0\r\n"
-      "  crash 8 bits | timer/loadings | sem vídeo de abertura | 60 FPS | resolução alta\r\n\r\n");
+    p("NocturneFix 1.1 - Nocturne (1999) v1.0\r\n"
+      "  crash 8 bits | timer/loadings | sem vídeo de abertura | 60 FPS | Direct3D 9 até 1920x1200\r\n\r\n");
 
     if (!locate(path)) { p("[x] nocturne.exe não encontrado / not found.\r\n"); pause_exit(1); }
     p("[i]  "); p(path); p("\r\n");
