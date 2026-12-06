@@ -9,3 +9,5 @@ lstrcatA@8
 CreateFileA@28
 WriteFile@20
 GetPrivateProfileIntA@16
+LoadLibraryA@4
+GetProcAddress@8

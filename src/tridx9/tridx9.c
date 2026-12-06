@@ -41,6 +41,9 @@ static void lg(const char *fmt, ...) {
 /* ---------- estado ---------- */
 static IDirect3D9 *g_d3d; static IDirect3DDevice9 *g_dev;
 static IDirect3DSurface9 *g_bb, *g_z, *g_hold;
+/* melhorias (render.ini [Graphics]): d3d9Upscale, d3d9Aniso, d3d9VSync */
+static IDirect3DTexture9 *g_holdtex, *g_rttex; static IDirect3DPixelShader9 *g_upps, *g_casps; static IDirect3DStateBlock9 *g_sb;
+static int ini_upscale = 1, ini_aniso = 16, ini_vsync = 1, ini_sharpen = 50, g_maxaniso = 1;
 static HWND g_hwnd; static int g_card;
 static u32 g_cfg[35];                   /* ponteiros para variáveis do jogo (struct passada no init) */
 #define CFG(i) ((int *)g_cfg[i])
@@ -110,7 +113,12 @@ static void tss(u32 type, u32 val) {
         }
         break;
     case 16: IDirect3DDevice9_SetSamplerState(g_dev, 0, D3DSAMP_MAGFILTER, val == 2 ? D3DTEXF_LINEAR : D3DTEXF_POINT); break;
-    case 17: IDirect3DDevice9_SetSamplerState(g_dev, 0, D3DSAMP_MINFILTER, val == 2 ? D3DTEXF_LINEAR : D3DTEXF_POINT); break;
+    case 17:
+        if (val == 2 && g_maxaniso > 1) {
+            IDirect3DDevice9_SetSamplerState(g_dev, 0, D3DSAMP_MAXANISOTROPY, g_maxaniso);
+            IDirect3DDevice9_SetSamplerState(g_dev, 0, D3DSAMP_MINFILTER, D3DTEXF_ANISOTROPIC);
+        } else IDirect3DDevice9_SetSamplerState(g_dev, 0, D3DSAMP_MINFILTER, val == 2 ? D3DTEXF_LINEAR : D3DTEXF_POINT);
+        break;
     case 18: IDirect3DDevice9_SetSamplerState(g_dev, 0, D3DSAMP_MIPFILTER, val == 3 ? D3DTEXF_LINEAR : val == 2 ? D3DTEXF_POINT : D3DTEXF_NONE); break;
     }
 }
@@ -415,12 +423,122 @@ int API APIDLLunlockFrame(void) {
     if (!g_framelocked) return 0;
     g_framelocked = 0; unlock_rows(g_bb); return 1;
 }
-int API APIDLLlockHoldBuffer(void) { return lock_rows(g_hold, 480); }
+/* fundo pré-renderizado 640x480 -> tela inteira com bicúbico Catmull-Rom (pixel shader) */
+static void draw_upscaled_hold(void) {
+    struct { float x, y, z, rhw, u, v; } q[4] = {
+        { -0.5f, -0.5f, 0, 1, 0, 0 }, { W - 0.5f, -0.5f, 0, 1, 1, 0 },
+        { -0.5f, H - 0.5f, 0, 1, 0, 1 }, { W - 0.5f, H - 0.5f, 0, 1, 1, 1 } };
+    float c0[4] = { 1.0f / 640.0f, 1.0f / 480.0f, 640.0f, 480.0f };
+    int began = 0;
+    if (!g_inscene) { if (FAILED(IDirect3DDevice9_BeginScene(g_dev))) return; began = 1; }
+    IDirect3DStateBlock9_Capture(g_sb);
+    if (g_casps && g_rttex) { IDirect3DSurface9 *rt; IDirect3DTexture9_GetSurfaceLevel(g_rttex, 0, &rt); IDirect3DDevice9_SetRenderTarget(g_dev, 0, rt); IDirect3DSurface9_Release(rt); }
+    else IDirect3DDevice9_SetRenderTarget(g_dev, 0, g_bb);
+    IDirect3DDevice9_SetFVF(g_dev, D3DFVF_XYZRHW | D3DFVF_TEX1);
+    IDirect3DDevice9_SetPixelShader(g_dev, g_upps);
+    IDirect3DDevice9_SetPixelShaderConstantF(g_dev, 0, c0, 1);
+    IDirect3DDevice9_SetTexture(g_dev, 0, (IDirect3DBaseTexture9 *)g_holdtex);
+    IDirect3DDevice9_SetSamplerState(g_dev, 0, D3DSAMP_MINFILTER, D3DTEXF_POINT);
+    IDirect3DDevice9_SetSamplerState(g_dev, 0, D3DSAMP_MAGFILTER, D3DTEXF_POINT);
+    IDirect3DDevice9_SetSamplerState(g_dev, 0, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
+    IDirect3DDevice9_SetSamplerState(g_dev, 0, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP);
+    IDirect3DDevice9_SetSamplerState(g_dev, 0, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
+    IDirect3DDevice9_SetRenderState(g_dev, D3DRS_ZENABLE, FALSE);
+    IDirect3DDevice9_SetRenderState(g_dev, D3DRS_ZWRITEENABLE, FALSE);
+    IDirect3DDevice9_SetRenderState(g_dev, D3DRS_ALPHABLENDENABLE, FALSE);
+    IDirect3DDevice9_SetRenderState(g_dev, D3DRS_ALPHATESTENABLE, FALSE);
+    IDirect3DDevice9_SetRenderState(g_dev, D3DRS_FOGENABLE, FALSE);
+    IDirect3DDevice9_SetRenderState(g_dev, D3DRS_CULLMODE, D3DCULL_NONE);
+    IDirect3DDevice9_DrawPrimitiveUP(g_dev, D3DPT_TRIANGLESTRIP, 2, q, sizeof q[0]);
+    if (g_casps && g_rttex) {   /* 2ª passada: nitidez adaptativa, imagem ampliada -> backbuffer */
+        float c1[4] = { 1.0f / W, 1.0f / H, (float)W, (float)H }, c2[4] = { ini_sharpen / 100.0f, 0, 0, 0 };
+        IDirect3DDevice9_SetRenderTarget(g_dev, 0, g_bb);
+        IDirect3DDevice9_SetPixelShader(g_dev, g_casps);
+        IDirect3DDevice9_SetPixelShaderConstantF(g_dev, 0, c1, 1);
+        IDirect3DDevice9_SetPixelShaderConstantF(g_dev, 1, c2, 1);
+        IDirect3DDevice9_SetTexture(g_dev, 0, (IDirect3DBaseTexture9 *)g_rttex);
+        IDirect3DDevice9_DrawPrimitiveUP(g_dev, D3DPT_TRIANGLESTRIP, 2, q, sizeof q[0]);
+    }
+    IDirect3DStateBlock9_Apply(g_sb);
+    if (began) IDirect3DDevice9_EndScene(g_dev);
+}
+int API APIDLLlockHoldBuffer(void) {
+    if (g_holdtex) {
+        D3DLOCKED_RECT lr; int i;
+        if (FAILED(IDirect3DTexture9_LockRect(g_holdtex, 0, &lr, 0, 0))) return 0;
+        for (i = 0; i < H; i++) g_rows[i] = (int)((u8 *)lr.pBits + (i < 480 ? i : 479) * lr.Pitch);
+        return 1;
+    }
+    return lock_rows(g_hold, 480);
+}
 int API APIDLLunlockHoldBuffer(void) {
+    if (g_holdtex) {
+        int i; for (i = 0; i < H; i++) g_rows[i] = g_rows_saved[i];
+        IDirect3DTexture9_UnlockRect(g_holdtex, 0);
+        if (g_dev && g_bb) draw_upscaled_hold();
+        return 1;
+    }
     unlock_rows(g_hold);
     if (!g_dev || !g_hold || !g_bb) return 0;
     IDirect3DDevice9_StretchRect(g_dev, g_hold, 0, g_bb, 0, D3DTEXF_LINEAR);
     return 1;
+}
+
+/* compila o shader em tempo de execução (d3dcompiler_47 do Windows 10+/Wine); sem ele, volta ao StretchRect */
+typedef struct { struct { void *qi, *ar; ULONG (__stdcall *Release)(void *); void *(__stdcall *Ptr)(void *); SIZE_T (__stdcall *Size)(void *); } *v; } D3DBLOBX;
+typedef HRESULT (__stdcall *PD3DCOMPILE)(const void *, SIZE_T, const char *, const void *, void *, const char *, const char *, UINT, UINT, D3DBLOBX **, D3DBLOBX **);
+static const char UPSCALE_HLSL[] =
+    "sampler s0 : register(s0); float4 ts : register(c0);\n"
+    "float4 cr(float x){ float x2=x*x, x3=x2*x;\n"                      /* pesos Catmull-Rom para t=x */
+    "  return float4(-0.5*x3+x2-0.5*x, 1.5*x3-2.5*x2+1.0, -1.5*x3+2.0*x2+0.5*x, 0.5*x3-0.5*x2); }\n"
+    "float4 main(float2 uv : TEXCOORD0) : COLOR {\n"
+    "  float2 p = uv*ts.zw - 0.5; float2 i = floor(p); float2 f = p - i;\n"
+    "  float4 wx = cr(f.x), wy = cr(f.y); float3 c = 0;\n"
+    "  for (int y=0;y<4;y++){ float3 row=0;\n"
+    "    for (int x=0;x<4;x++) row += tex2Dlod(s0, float4((i+float2(x-1,y-1)+0.5)*ts.xy,0,0)).rgb * wx[x];\n"
+    "    c += row*wy[y]; }\n"
+    "  return float4(saturate(c),1); }\n";
+static const char CAS_HLSL[] =   /* nitidez adaptativa (estilo AMD CAS) sobre a imagem já ampliada */
+    "sampler s0 : register(s0); float4 ts : register(c0); float4 sh : register(c1);\n"
+    "float3 T(float2 uv){ return tex2Dlod(s0, float4(uv,0,0)).rgb; }\n"
+    "float4 main(float2 uv : TEXCOORD0) : COLOR {\n"
+    "  float3 b=T(uv+float2(0,-ts.y)), d=T(uv+float2(-ts.x,0)), e=T(uv), f=T(uv+float2(ts.x,0)), h=T(uv+float2(0,ts.y));\n"
+    "  float3 mn=min(min(min(d,e),min(f,b)),h), mx=max(max(max(d,e),max(f,b)),h);\n"
+    "  float3 amp=sqrt(saturate(min(mn,2.0-mx)/max(mx,1e-4)));\n"
+    "  float3 w=amp*lerp(-0.125,-0.2,sh.x);\n"
+    "  return float4(saturate(((b+d+f+h)*w+e)/(1.0+4.0*w)),1); }\n";
+static IDirect3DPixelShader9 *compile_ps(PD3DCOMPILE comp, const char *src, int len, const char *nm) {
+    D3DBLOBX *code = 0, *err = 0; IDirect3DPixelShader9 *ps = 0;
+    if (FAILED(comp(src, len, nm, 0, 0, "main", "ps_3_0", 0, 0, &code, &err)) || !code) {
+        lg("shader %s não compilou: %s", nm, err ? (char *)err->v->Ptr(err) : "?"); if (err) err->v->Release(err); return 0; }
+    if (FAILED(IDirect3DDevice9_CreatePixelShader(g_dev, (const DWORD *)code->v->Ptr(code), &ps))) ps = 0;
+    code->v->Release(code); return ps;
+}
+static void init_upscaler(void) {
+    HMODULE h = LoadLibraryA("d3dcompiler_47.dll"); PD3DCOMPILE comp; D3DBLOBX *code = 0, *err = 0; HRESULT hr;
+    if (!h) h = LoadLibraryA("d3dcompiler_43.dll");
+    if (!h) { lg("d3dcompiler indisponível: fundos com filtro simples"); return; }
+    comp = (PD3DCOMPILE)GetProcAddress(h, "D3DCompile");
+    if (!comp) return;
+    (void)code; (void)err; (void)hr;
+    g_upps = compile_ps(comp, UPSCALE_HLSL, sizeof UPSCALE_HLSL - 1, "upscale");
+    if (g_upps && ini_sharpen > 0) {
+        g_casps = compile_ps(comp, CAS_HLSL, sizeof CAS_HLSL - 1, "cas");
+        if (g_casps && FAILED(IDirect3DDevice9_CreateTexture(g_dev, W, H, 1, D3DUSAGE_RENDERTARGET, D3DFMT_X8R8G8B8, D3DPOOL_DEFAULT, &g_rttex, 0))) {
+            IDirect3DPixelShader9_Release(g_casps); g_casps = 0; g_rttex = 0; }
+    }
+    if (g_upps && SUCCEEDED(IDirect3DDevice9_CreateStateBlock(g_dev, D3DSBT_ALL, &g_sb)) &&
+        SUCCEEDED(IDirect3DDevice9_CreateTexture(g_dev, 640, 480, 1, D3DUSAGE_DYNAMIC, D3DFMT_X8R8G8B8, D3DPOOL_DEFAULT, &g_holdtex, 0))) {
+        D3DLOCKED_RECT lr; int y;
+        if (SUCCEEDED(IDirect3DTexture9_LockRect(g_holdtex, 0, &lr, 0, D3DLOCK_DISCARD))) { for (y = 0; y < 480; y++) memset((u8 *)lr.pBits + y * lr.Pitch, 0, 640 * 4); IDirect3DTexture9_UnlockRect(g_holdtex, 0); }
+        lg("fundos: upscaling bicúbico (Catmull-Rom)%s ativo", g_casps ? " + nitidez CAS" : "");
+    } else {
+        if (g_holdtex) { IDirect3DTexture9_Release(g_holdtex); g_holdtex = 0; }
+        if (g_sb) { IDirect3DStateBlock9_Release(g_sb); g_sb = 0; }
+        if (g_upps) { IDirect3DPixelShader9_Release(g_upps); g_upps = 0; }
+    if (g_casps) { IDirect3DPixelShader9_Release(g_casps); g_casps = 0; }
+    if (g_rttex) { IDirect3DTexture9_Release(g_rttex); g_rttex = 0; }
+    }
 }
 void API APIDLLGetDisplayContext(HDC *dc) {
     *dc = 0;
@@ -449,6 +567,11 @@ static void release_device(void) {
     tex_release_all();
     for (i = 0; i < 8; i++) { xfree(g_masterz[i]); g_masterz[i] = 0; }
     if (g_hold) { IDirect3DSurface9_Release(g_hold); g_hold = 0; }
+    if (g_holdtex) { IDirect3DTexture9_Release(g_holdtex); g_holdtex = 0; }
+    if (g_sb) { IDirect3DStateBlock9_Release(g_sb); g_sb = 0; }
+    if (g_upps) { IDirect3DPixelShader9_Release(g_upps); g_upps = 0; }
+    if (g_casps) { IDirect3DPixelShader9_Release(g_casps); g_casps = 0; }
+    if (g_rttex) { IDirect3DTexture9_Release(g_rttex); g_rttex = 0; }
     if (g_z) { IDirect3DSurface9_Release(g_z); g_z = 0; }
     if (g_bb) { IDirect3DSurface9_Release(g_bb); g_bb = 0; }
     if (g_dev) { IDirect3DDevice9_Release(g_dev); g_dev = 0; }
@@ -486,6 +609,10 @@ int API APIDLLsetVideoMode(int *rowtable) {
     ini_premul = GetPrivateProfileIntA("Graphics", "premultiplyColorAndAlpha", 0, ini);
     ini_direct = GetPrivateProfileIntA("Graphics", "directTextureFlag", 0, ini);
     ini_automip = GetPrivateProfileIntA("Graphics", "allowAutoMipMapping", 0, ini);
+    ini_upscale = GetPrivateProfileIntA("Graphics", "d3d9Upscale", 1, ini);
+    ini_aniso = GetPrivateProfileIntA("Graphics", "d3d9Aniso", 16, ini);
+    ini_vsync = GetPrivateProfileIntA("Graphics", "d3d9VSync", 1, ini);
+    ini_sharpen = GetPrivateProfileIntA("Graphics", "d3d9Sharpen", 50, ini);
     release_device();
     xfree(g_rows_saved);
     g_rows = rowtable; g_rows_saved = xalloc(H * 4);
@@ -495,7 +622,7 @@ int API APIDLLsetVideoMode(int *rowtable) {
     pp.SwapEffect = D3DSWAPEFFECT_DISCARD; pp.hDeviceWindow = g_hwnd;
     pp.Windowed = GetPrivateProfileIntA("Graphics", "d3d9Windowed", 0, ini);
     pp.Flags = D3DPRESENTFLAG_LOCKABLE_BACKBUFFER;
-    pp.FullScreen_RefreshRateInHz = 0; pp.PresentationInterval = D3DPRESENT_INTERVAL_IMMEDIATE;
+    pp.FullScreen_RefreshRateInHz = 0; pp.PresentationInterval = ini_vsync ? D3DPRESENT_INTERVAL_ONE : D3DPRESENT_INTERVAL_IMMEDIATE;
     hr = IDirect3D9_CreateDevice(g_d3d, g_card, D3DDEVTYPE_HAL, g_hwnd,
         D3DCREATE_HARDWARE_VERTEXPROCESSING | D3DCREATE_FPU_PRESERVE, &pp, &g_dev);
     if (FAILED(hr)) hr = IDirect3D9_CreateDevice(g_d3d, g_card, D3DDEVTYPE_HAL, g_hwnd,
@@ -507,7 +634,12 @@ int API APIDLLsetVideoMode(int *rowtable) {
         IDirect3DDevice9_CreateDepthStencilSurface(g_dev, W, H, D3DFMT_D16, D3DMULTISAMPLE_NONE, 0, FALSE, &g_z, 0); }
     IDirect3DDevice9_SetDepthStencilSurface(g_dev, g_z);
     for (i = 0; i < ini_masterZ; i++) g_masterz[i] = xalloc(W * H * 2);
-    if (ini_hold) {
+    {   D3DCAPS9 caps; g_maxaniso = 1;
+        if (ini_aniso > 1 && SUCCEEDED(IDirect3DDevice9_GetDeviceCaps(g_dev, &caps)) && (caps.TextureFilterCaps & D3DPTFILTERCAPS_MINFANISOTROPIC))
+            g_maxaniso = ini_aniso < (int)caps.MaxAnisotropy ? ini_aniso : (int)caps.MaxAnisotropy;
+    }
+    if (ini_hold && ini_upscale) init_upscaler();
+    if (ini_hold && !g_holdtex) {
         if (FAILED(IDirect3DDevice9_CreateOffscreenPlainSurface(g_dev, 640, 480, D3DFMT_X8R8G8B8, D3DPOOL_DEFAULT, &g_hold, 0)))
             lg("hold buffer falhou");
         else IDirect3DDevice9_ColorFill(g_dev, g_hold, 0, 0);
@@ -517,7 +649,7 @@ int API APIDLLsetVideoMode(int *rowtable) {
     SetCursorPos(W - 1, H - 1);
     while (ShowCursor(FALSE) >= 0) ;
     for (i = 0; i < 3; i++) { APIDLLclear(); APIDLLtoggle(); }
-    lg("setVideoMode %dx%dx%d ok (hold=%d masterZ=%d)", W, H, BPP, ini_hold, ini_masterZ);
+    lg("setVideoMode %dx%dx%d ok (hold=%d masterZ=%d aniso=%d vsync=%d upscale=%d)", W, H, BPP, ini_hold, ini_masterZ, g_maxaniso, ini_vsync, g_holdtex != 0);
     return 1;
 }
 int API APIDLLsetVideoMode2(int w, int h, int bpp, int *rowtable) { lg("setVideoMode2(%d,%d,%d,%08x)", w, h, bpp, (u32)rowtable); W = w; H = h; BPP = bpp; return APIDLLsetVideoMode(rowtable); }

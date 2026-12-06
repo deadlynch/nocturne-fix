@@ -17,6 +17,7 @@ Um único executável (`NocturneFix.exe`, ~45 KB) que corrige o `nocturne.exe` o
 | 6 | **"Skip cinematic" congelava o jogo** em cinemáticas sem ponto de pulo (bug do original) | o pulo funciona quando existe; quando não existe, a cena simplesmente continua |
 | 5 | Menu de opções só oferecia até 1280×1024 (e mostrava "320×240" para qualquer outra) | lista **640×480 até 1920×1200**, só as que cabem no seu monitor |
 | + | Preso em **640×480** e limitado a **1024 linhas** | **`tridx9.dll`**: renderizador **Direct3D 9** escrito do zero no lugar do original (DirectX 7). Roda até **1920×1200** |
+| + | Cenários borrados em resolução alta | fundos ampliados com **bicúbico + nitidez adaptativa** (estilo AMD CAS), **filtro anisotrópico 16x** e **vsync**, já ligados por padrão |
 
 A resolução inicial é escolhida pela sua tela: a maior da lista que cabe nela com a mesma proporção (por exemplo 1920×1080 num monitor Full HD). Dá para trocar no jogo em **Options → Graphic options → Resolution**.
 
@@ -27,8 +28,18 @@ A resolução inicial é escolhida pela sua tela: a maior da lista que cabe nela
 
 O teto é **1920×1200** porque o próprio executável do jogo guarda tabelas de linhas com 1200 posições.
 
+**Já vem na melhor configuração:** não precisa mexer em nada. Quem quiser ajustar pode acrescentar na seção `[Graphics]` de `system\render.ini`:
+
+```ini
+d3d9Sharpen=50   ; nitidez dos cenários: 0 desliga, 100 é o máximo (fica granulado)
+d3d9Upscale=1    ; 0 = esticamento simples, como o original
+d3d9Aniso=16     ; filtro anisotrópico (0 desliga)
+d3d9VSync=1      ; 0 desliga
+d3d9Windowed=0   ; 1 = janela
+```
+
 **Limitações conhecidas:**
-- Os cenários são **imagens pré-renderizadas de 640×480** do jogo original: em resolução alta os personagens e objetos 3D ficam nítidos, mas o fundo fica suavizado. Nenhum renderizador muda isso.
+- Os cenários são **imagens pré-renderizadas de 640×480** do jogo original. A ampliação com nitidez deixa bem mais definido, mas não é um remaster: não existe detalhe além do que a imagem original tem.
 - Menus e legendas desenhados pelo jogo continuam no tamanho de pixel original e ficam pequenos em resolução alta (igual ao renderizador original).
 - O menu principal é uma imagem 2D fixa de 640×480 (4:3), então nele aparecem faixas laterais em telas widescreen. No jogo, não.
 
@@ -58,6 +69,8 @@ O NocturneFix:
 **Para desfazer:** apague o `nocturne.exe` e renomeie `nocturne.exe.orig` para `nocturne.exe`. Para voltar só ao renderizador original (DirectX 7), troque `rendererDLLPath=tridx9.dll` por `rendererDLLPath=tridx7.dll` em `system\nocturne.ini` e use uma resolução de até 1024 linhas.
 
 Se algo der errado no 3D, o `tridx9.dll` grava um log em `tridx9.log` na pasta do jogo.
+
+**Atualizando de uma versão anterior:** é só rodar o `NocturneFix.exe` novo. Ele reconhece um exe corrigido por versão anterior e refaz tudo a partir do `nocturne.exe.orig`.
 
 ### Observações para Windows
 
@@ -123,8 +136,11 @@ Projeto de fã, sem relação com a Terminal Reality, a Gathering of Developers 
 3. Intro video removed.
 4. No frame limit and busy-waiting everywhere: adds a **60 FPS limiter** and yielding waits (menu went from 41 W/100 °C to 9 W/61 °C in testing).
 5. Options menu now lists 640×480 up to 1920×1200 (filtered by your desktop size).
-7. "Skip cinematic" no longer freezes the game forever on cutscenes that have no skip point (an original bug: the fallback fast-forward stopped updating animations, so the cutscene never ended).
-6. **New Direct3D 9 renderer (`tridx9.dll`)** written from scratch to replace the original DirectX 7 one, removing its 1024-line limit: the game runs at up to **1920×1200** (the cap comes from the game executable's own 1200-row tables). The pre-rendered 640×480 backgrounds are still upscaled.
+6. "Skip cinematic" no longer freezes the game forever on cutscenes that have no skip point (an original bug: the fallback fast-forward stopped updating animations, so the cutscene never ended).
+7. **New Direct3D 9 renderer (`tridx9.dll`)** written from scratch to replace the original DirectX 7 one, removing its 1024-line limit: the game runs at up to **1920×1200** (the cap comes from the game executable's own 1200-row tables).
+8. Better image out of the box: the 640×480 pre-rendered backgrounds are upscaled with bicubic + adaptive sharpening (AMD CAS style), plus 16x anisotropic filtering and vsync. Optional `d3d9Sharpen`/`d3d9Upscale`/`d3d9Aniso`/`d3d9VSync` keys in `system\render.ini`.
+
+Running a newer `NocturneFix.exe` over an older install upgrades it automatically.
 
 **Usage:** download `NocturneFix.exe` from [Releases](../../releases/latest), put it in the game folder and run it (Linux: `wine NocturneFix.exe` using the game's prefix). The original executable is kept as `nocturne.exe.orig`; the patcher installs `tridx9.dll` and sets the resolution from your screen. On Wine it also sets `csmt=0` and the `wayland,x11` graphics driver. `tridx9.dll` has been tested on Linux/Wine only so far; avoid alt-tab on Windows (device-loss recovery isn't implemented yet).
 

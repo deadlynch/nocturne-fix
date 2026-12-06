@@ -70,3 +70,11 @@ O jogo carrega o renderizador pelo nome em `rendererDLLPath` e conversa com ele 
 - A opção 5 do menu de pausa chama `0x503ee0`, que tenta saltar o script até o ponto de pulo da cinemática. Se não existe ponto de pulo (`script[0x114] < 0`), ela retorna 0, e `0x49e0cc` grava `game+0xcc = 1`.
 - Com `game+0xcc` ligado, o jogo entra num "avanço rápido sem render": `0x49c930` simula com dt fixo de 0,25 s e espera um tick (`0x403f50`) a cada passo, mas **não chama `0x49a5c0`**, que atualiza as animações. Cinemáticas que esperam um personagem chegar a algum ponto nunca terminam (`game+0x228` fica ligado), e a tela fica congelada para sempre. É um bug do jogo original.
 - **Correção:** em `0x49e0cc`, `test eax,eax; sete al` vira `xor eax,eax` + `nop`s, então `game+0xcc` nunca é ligado. Com ponto de pulo, nada muda; sem ele, o "Skip cinematic" só fecha o menu e a cena continua.
+
+## 8. Melhorias visuais do tridx9 (v1.3)
+
+- **Fundos:** o hold buffer (640×480) virou uma textura dinâmica. No `unlockHoldBuffer`, em vez de um `StretchRect` bilinear, ela é desenhada em tela cheia com um pixel shader **bicúbico Catmull-Rom** (16 taps), seguido de uma segunda passada de **nitidez adaptativa** no estilo AMD CAS, numa render target W×H. Um state block (`D3DSBT_ALL`) preserva os estados do jogo em volta do desenho.
+- Os shaders (HLSL, `ps_3_0`) são compilados **em tempo de execução** com o `D3DCompile` do `d3dcompiler_47.dll` (presente no Windows 10/11 e no Wine), carregado com `LoadLibrary`. Sem ele, volta ao `StretchRect`.
+- **Anisotrópico:** quando o jogo pede filtro linear de minificação, usa `D3DTEXF_ANISOTROPIC` até o máximo do hardware (padrão 16x).
+- **Vsync:** `D3DPRESENT_INTERVAL_ONE`.
+- Padrões embutidos no DLL (`d3d9Upscale=1`, `d3d9Sharpen=50`, `d3d9Aniso=16`, `d3d9VSync=1`), sobrescrevíveis em `system\render.ini`. Na prática, o bicúbico sozinho muda pouco (a fonte já é borrada); o ganho visível vem da nitidez.

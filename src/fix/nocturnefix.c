@@ -8,7 +8,8 @@
  *  4) limitador de 60 FPS + Sleep nas esperas ativas (CPU/GPU no máximo à toa)
  *  5) menu de opções lista resoluções altas (até 1920x1200, filtradas pelo desktop)
  *  6) "Skip cinematic" sem ponto de pulo não trava mais o jogo
- *  + tridx9.dll: renderizador Direct3D 9 próprio (substitui o tridx7 DX7; sem limite de 1024 linhas)
+ *  + tridx9.dll: renderizador Direct3D 9 próprio (substitui o tridx7 DX7; sem limite de 1024 linhas),
+ *    com fundos ampliados por bicúbico + nitidez adaptativa, filtro anisotrópico 16x e vsync
  *  + nocturne.ini: 3D por hardware via tridx9, resolução pela tela
  *  + Wine: csmt=0
  */
@@ -200,7 +201,7 @@ static void configure_wine(void) {
 void mainCRTStartup(void) {
     char path[600], bak[620]; u8 dig[32], *b; u32 n, i;
     out = GetStdHandle((DWORD)-11); SetConsoleOutputCP(65001);
-    p("NocturneFix 1.2 - Nocturne (1999) v1.0\r\n"
+    p("NocturneFix 1.3 - Nocturne (1999) v1.0\r\n"
       "  crash 8 bits | timer/loadings | sem vídeo de abertura | 60 FPS | Direct3D 9 até 1920x1200\r\n\r\n");
 
     if (!locate(path)) { p("[x] nocturne.exe não encontrado / not found.\r\n"); pause_exit(1); }
@@ -208,6 +209,15 @@ void mainCRTStartup(void) {
     if (!(b = read_all(path, &n))) { p("[x] Não consegui ler o arquivo / cannot read file.\r\n"); pause_exit(1); }
     sha256(b, n, dig);
 
+    if (n == EXE_SIZE && !meq(dig, SHA_PATCHED, 32) && !meq(dig, SHA_ORIG, 32)) {
+        /* exe corrigido por uma versão anterior do fix: recomeça do backup original, se ele existir */
+        u8 *o; u32 on; u8 od[32];
+        scpy(bak, path); scat(bak, ".orig");
+        if (exists(bak) && (o = read_all(bak, &on)) && on == EXE_SIZE && (sha256(o, on, od), meq(od, SHA_ORIG, 32))) {
+            p("[i]  Versão anterior do fix detectada: atualizando a partir do nocturne.exe.orig\r\n");
+            b = o; memcpy(dig, od, 32);
+        }
+    }
     if (n == EXE_SIZE && meq(dig, SHA_PATCHED, 32)) {
         p("[ok] Executável já está corrigido / already patched.\r\n");
     } else if (n == EXE_SIZE && meq(dig, SHA_ORIG, 32)) {
