@@ -3,6 +3,10 @@
 101 RCDATA "v52delta.bin"
 /* exes do Blair Witch Vol. I-III corrigidos, como deltas próprios (tools/mk_bwdelta.py) */
 102 RCDATA "bwdelta.bin"
+/* DSOAL + OpenAL Soft (LGPL, binários oficiais sem modificação; ver licenses/DSOAL-LICENCAS.txt) */
+103 RCDATA "dsound.dll"
+104 RCDATA "dsoal-aldrv.dll"
+105 RCDATA "DSOAL-LICENCAS.txt"
 1 VERSIONINFO
 FILEVERSION 1,7,0,0
 PRODUCTVERSION 1,7,0,0

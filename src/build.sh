@@ -6,6 +6,8 @@
 #   V52DELTA=/caminho/v52delta.bin ./build.sh   (padrão: src/v52delta.bin)
 # As correções dos exes do Blair Witch idem (tools/mk_bwdelta.py com os exes originais):
 #   BWDELTA=/caminho/bwdelta.bin                 (padrão: src/bwdelta.bin)
+# O DSOAL (dsound.dll + dsoal-aldrv.dll, 32 bits) entra sem modificação, conferido por SHA-256:
+#   DSOAL=/pasta/com/as/dlls                     (padrão: src/dsoal; DSOAL.zip "latest-master" de github.com/kcat/dsoal, Win32)
 set -e; cd "$(dirname "$0")"
 WINEINC=${WINEINC:-/usr/include/wine}
 V52DELTA=${V52DELTA:-v52delta.bin}
@@ -32,6 +34,13 @@ for src, hdr, sym in (('tridx9/tridx9.dll', 'fix/tridx9_dll.h', 'TRIDX9_DLL'), (
     open(hdr, 'w').write('/* %s embutido (gerado por build.sh) */\nstatic const unsigned char %s[%d]={\n%s};\n' % (src, sym, len(b), rows))
 PY
 
+DSOAL=${DSOAL:-dsoal}
+( cd "$DSOAL" && sha256sum -c --quiet ) <<'SHA' || { echo "DSOAL ausente ou diferente do esperado em $DSOAL (veja licenses/DSOAL-LICENCAS.txt)"; exit 1; }
+fe37c211807f46a5cd4c29ccf125578c4a49b0828091c4fc0de0a90e1debe8ef  dsound.dll
+0649356eea9c4e86dc48d38aaf6c43041d901b0fc6c49ccabcd929086604e227  dsoal-aldrv.dll
+SHA
+cp "$DSOAL/dsound.dll" "$DSOAL/dsoal-aldrv.dll" fix/
+cp ../licenses/DSOAL-LICENCAS.txt fix/
 cp "$V52DELTA" fix/v52delta.bin
 cp "$BWDELTA" fix/bwdelta.bin
 

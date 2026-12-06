@@ -15,3 +15,5 @@ src/fix/tridx9bw_dll.h
 *.AVI
 nocturne.exe*
 __pycache__/
+# DSOAL (binários de terceiros, entram no build por src/dsoal)
+src/fix/DSOAL-LICENCAS.txt

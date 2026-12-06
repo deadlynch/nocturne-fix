@@ -2,4 +2,4 @@ LIBRARY advapi32.dll
 EXPORTS
 RegCreateKeyExA@36
 RegSetValueExA@24
-RegCloseKey@4
+RegCloseKey@4 RegOpenKeyExA@20 RegDeleteValueA@8

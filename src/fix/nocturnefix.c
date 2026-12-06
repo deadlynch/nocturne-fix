@@ -24,6 +24,8 @@
  *
  * Nos quatro jogos: sons de armas remasterizados (gunfx.h) a partir dos WAVs do próprio .POD, anexados no fim
  * do arquivo; "NocturneFix --som-original" desfaz (tabela original guardada em <pod>.nfsom).
+ * E áudio moderno: DSOAL + OpenAL Soft (LGPL, sem modificação; licenças em DSOAL-LICENCAS.txt), 48 kHz/bsinc24,
+ * HRTF com --fone; ini do jogo no caminho de hardware; no Wine, AppDefaults\<exe>\DllOverrides dsound=native,builtin.
  */
 typedef unsigned char u8; typedef unsigned int u32; typedef unsigned long long u64;
 typedef void *HANDLE; typedef int BOOL; typedef unsigned long DWORD;
@@ -58,6 +60,7 @@ DECL BOOL MoveFileA(const char *, const char *);
 DECL BOOL VirtualFree(void *, unsigned long, DWORD);
 DECL DWORD SetFilePointer(HANDLE, long, long *, DWORD);
 DECL BOOL SetEndOfFile(HANDLE);
+DECL DWORD GetPrivateProfileStringA(const char *, const char *, const char *, char *, DWORD, const char *);
 DECL DWORD GetFullPathNameA(const char *, DWORD, char *, char **);
 DECL int MultiByteToWideChar(u32, DWORD, const char *, int, unsigned short *, int);
 DECL int WideCharToMultiByte(u32, DWORD, const unsigned short *, int, char *, int, const char *, BOOL *);
@@ -67,6 +70,8 @@ DECL int GetSystemMetrics(int);
 DECL long RegCreateKeyExA(HANDLE, const char *, DWORD, char *, DWORD, DWORD, void *, HANDLE *, DWORD *);
 DECL long RegSetValueExA(HANDLE, const char *, DWORD, DWORD, const void *, DWORD);
 DECL long RegCloseKey(HANDLE);
+DECL long RegOpenKeyExA(HANDLE, const char *, DWORD, DWORD, HANDLE *);
+DECL long RegDeleteValueA(HANDLE, const char *);
 /* comdlg32 */
 typedef struct {
     DWORD lStructSize; HANDLE hwndOwner, hInstance; const char *lpstrFilter; char *lpstrCustomFilter;
@@ -299,12 +304,14 @@ static int gfx_writefile(const char *p_, const void *b, u32 n) { return write_al
 static void gfx_delete(const char *p_) { DeleteFileA(p_); }
 #include "gunfx.h"
 
-/* opção de linha de comando --som-original: desfaz os sons novos */
-static int som_original(void) {
-    const char *c = GetCommandLineA(), *k = "--som-original"; unsigned i;
-    for (; *c; c++) { for (i = 0; k[i] && c[i] == k[i]; i++) {} if (!k[i]) return 1; }
+/* opções de linha de comando: --som-original (desfaz sons e DSOAL), --fone / --caixas (HRTF) */
+static int contains(const u8 *b, u32 n, const char *k) {
+    u32 l = slen(k), i; if (n < l) return 0;
+    for (i = 0; i + l <= n; i++) if (meq(b + i, (const u8 *)k, l)) return 1;
     return 0;
 }
+static int has_arg(const char *k) { const char *c = GetCommandLineA(); return contains((const u8 *)c, slen(c), k); }
+static int som_original(void) { return has_arg("--som-original"); }
 static void sons_armas(const char *dir, const char *pod) {
     static char path[700], side[720]; HANDLE f; int r, falhas, rest = som_original(); char num[12];
     scpy(path, dir); scat(path, pod); scpy(side, path); scat(side, ".nfsom");
@@ -330,6 +337,76 @@ static void sons_restaurar(const char *dir, const char *pod) {
     scpy(path, dir); scat(path, pod); scpy(side, path); scat(side, ".nfsom");
     if (!exists(side) || (f = CreateFileA(path, 0xC0000000, 1, 0, 3, 0, 0)) == INVALID_HANDLE) return;
     gx_pod(f, side, 1, &falhas); CloseHandle(f);
+}
+
+/* ---------- áudio moderno: DSOAL + OpenAL Soft (recursos 103/104; licenças 105) ----------
+   DirectSound3D/EAX em cima do OpenAL Soft: mixagem em 48 kHz com reamostragem bsinc24, reverb EAX,
+   HRTF opcional para fone. O ini do jogo passa a usar o caminho de "hardware" (que o DSOAL oferece). */
+static const u8 *res_get(int id, u32 *n) {
+    HANDLE r = FindResourceA(0, (const char *)id, (const char *)10 /*RT_RCDATA*/);
+    if (!r) return 0;
+    *n = SizeofResource(0, r); return LockResource(LoadResource(0, r));
+}
+static int same_file(const char *path, const u8 *b, u32 n) {
+    u32 cn; u8 *c = read_all(path, &cn); int r = c && cn == n && meq(c, b, n);
+    if (c) VirtualFree(c, 0, 0x8000);
+    return r;
+}
+static int is_wine(void) { return GetProcAddress(GetModuleHandleA("ntdll.dll"), "wine_get_version") != 0; }
+#define ALS_MARCA "# NocturneFix"
+static const char ALS_CAIXAS[] = "[general]\r\n" ALS_MARCA ": OpenAL Soft do DSOAL (som do jogo). Som 3D para fone (HRTF): NocturneFix.exe --fone\r\n"
+    "frequency=48000\r\nresampler=bsinc24\r\n";
+static const char ALS_FONE[] = "[general]\r\n" ALS_MARCA ": OpenAL Soft do DSOAL (som do jogo). HRTF ligado (fone); para caixas de som: NocturneFix.exe --caixas\r\n"
+    "frequency=48000\r\nresampler=bsinc24\r\nchannels=stereo\r\nstereo-mode=headphones\r\nstereo-encoding=hrtf\r\n";
+static const char *const SNDK[3] = { "HwMixingEnabled", "AccelEnabled", "MaxSwLatency" };
+static void audio_dsoal(const char *dir, const char *exe_path, const char *ini, int bw3) {
+    static char dsd[700], drv[700], als[700], lic[700], bk[700], key[400], val[64];
+    const u8 *D1, *D2, *LT; u32 n1, n2, nl; const char *exe = exe_path + slen(exe_path); HANDLE k; int i;
+    while (exe > exe_path && exe[-1] != '\\' && exe[-1] != '/') exe--;
+    if (!(D1 = res_get(103, &n1)) || !(D2 = res_get(104, &n2)) || !(LT = res_get(105, &nl))) { p("[!]  Pacote do DSOAL ausente.\r\n"); return; }
+    scpy(dsd, dir); scat(dsd, "dsound.dll"); scpy(drv, dir); scat(drv, "dsoal-aldrv.dll"); scpy(als, dir); scat(als, "alsoft.ini");
+    scpy(lic, dir); scat(lic, "DSOAL-LICENCAS.txt"); scpy(bk, dir); scat(bk, "nfsom-audio.ini");
+    scpy(key, "Software\\Wine\\AppDefaults\\"); scat(key, exe); scat(key, "\\DllOverrides");
+    if (som_original()) {
+        u32 an; u8 *a;
+        if (same_file(dsd, D1, n1)) DeleteFileA(dsd);
+        if (same_file(drv, D2, n2)) DeleteFileA(drv);
+        if ((a = read_all(als, &an))) { int nosso = contains(a, an, ALS_MARCA); VirtualFree(a, 0, 0x8000); if (nosso) DeleteFileA(als); }
+        DeleteFileA(lic);
+        if (exists(bk)) {
+            for (i = 0; i < 3; i++) {
+                GetPrivateProfileStringA("orig", SNDK[i], "-", val, sizeof val, bk);
+                WritePrivateProfileStringA("Sound", SNDK[i], (val[0] == '-' && !val[1]) ? 0 : val, ini);
+            }
+            DeleteFileA(bk);
+        }
+        if (is_wine() && RegOpenKeyExA(HKCU, key, 0, 0xF003F, &k) == 0) { RegDeleteValueA(k, "dsound"); RegCloseKey(k); }
+        p("[ok] Áudio original restaurado (DSOAL removido, ini de som como antes).\r\n");
+        return;
+    }
+    if (exists(dsd) && !same_file(dsd, D1, n1)) { p("[!]  Já existe outro dsound.dll na pasta do jogo: DSOAL não instalado.\r\n"); return; }
+    if (!write_all(dsd, D1, n1) || !write_all(drv, D2, n2)) {
+        p("[!]  Não consegui gravar o DSOAL (jogo aberto?): áudio mantido.\r\n"); DeleteFileA(dsd); DeleteFileA(drv); return;
+    }
+    write_all(lic, LT, nl);
+    {   u32 an; u8 *a = read_all(als, &an); int nosso = !a || contains(a, an, ALS_MARCA), fone;
+        fone = has_arg("--fone") ? 1 : has_arg("--caixas") ? 0 : (a && contains(a, an, "stereo-encoding=hrtf"));
+        if (a) VirtualFree(a, 0, 0x8000);
+        if (nosso) write_all(als, (const u8 *)(fone ? ALS_FONE : ALS_CAIXAS), slen(fone ? ALS_FONE : ALS_CAIXAS));
+        p("[ok] Áudio: DSOAL + OpenAL Soft (DirectSound3D/EAX, 48 kHz). ");
+        if (!nosso) p("alsoft.ini próprio mantido.\r\n");
+        else if (fone) p("HRTF para fone LIGADO (--caixas desliga).\r\n");
+        else p("Usa fone? Rode com --fone para som 3D (HRTF).\r\n");
+    }
+    /* ini de som: guarda os valores de antes uma vez (para o --som-original) e liga o caminho de hardware */
+    if (!exists(bk))
+        for (i = 0; i < 3; i++) { GetPrivateProfileStringA("Sound", SNDK[i], "-", val, sizeof val, ini); WritePrivateProfileStringA("orig", SNDK[i], val, bk); }
+    WritePrivateProfileStringA("Sound", bw3 ? "AccelEnabled" : "HwMixingEnabled", bw3 ? "2" : "1", ini);
+    WritePrivateProfileStringA("Sound", "MaxSwLatency", "0.15", ini);
+    if (is_wine() && RegCreateKeyExA(HKCU, key, 0, 0, 0, 0xF003F, 0, &k, 0) == 0) {
+        RegSetValueExA(k, "dsound", 0, 1 /*REG_SZ*/, "native,builtin", 15); RegCloseKey(k);
+        p("[ok] Wine: dsound nativo (DSOAL) para "); p(exe); p("\r\n");
+    }
 }
 
 /* ---------- Blair Witch Vol. I-III ---------- */
@@ -381,9 +458,10 @@ static void bw_fix(const char *path, const u8 *b, u32 n, int k, int st, const u8
     WritePrivateProfileStringA("Graphics", "firstTimeFlag", "0", ini);
     p("[ok] "); p(BWINI[k]); p(": Direct3D 9, "); p(wx); p("x"); p(hy); p(" - mude em Options > Graphic options\r\n");
     sons_armas(dir, BWPOD[k]);
+    audio_dsoal(dir, path, ini, k == 2);
     configure_wine();
-    p("\r\nPronto! Para desfazer, volte o exe e o tridx7.dll pelos arquivos .orig.\r\n"
-      "Done! To undo, restore the exe and tridx7.dll from the .orig files.\r\n");
+    p("\r\nPronto! Para desfazer, volte o exe e o tridx7.dll pelos arquivos .orig; o som, com --som-original.\r\n"
+      "Done! To undo, restore the exe and tridx7.dll from the .orig files; the audio, with --som-original.\r\n");
     pause_exit(0);
 }
 
@@ -469,8 +547,9 @@ void mainCRTStartup(void) {
     }
     configure_ini(path);
     sons_armas(dir, "SOUND.POD");
+    {   static char ini[700]; scpy(ini, dir); scat(ini, "system\\nocturne.ini"); audio_dsoal(dir, path, ini, 0); }
     configure_wine();
-    p("\r\nPronto! Para desfazer, troque nocturne.exe por nocturne.exe.orig.\r\n"
-      "Done! To undo, replace nocturne.exe with nocturne.exe.orig.\r\n");
+    p("\r\nPronto! Para desfazer, troque nocturne.exe por nocturne.exe.orig; o som, com --som-original.\r\n"
+      "Done! To undo, replace nocturne.exe with nocturne.exe.orig; the audio, with --som-original.\r\n");
     pause_exit(0);
 }

@@ -8,7 +8,7 @@ Um único executável (`NocturneFix.exe`, ~3 MB) que **atualiza o jogo para a v1
 
 ## Novidades
 
-- **1.7** — **sons de armas remasterizados** nos quatro jogos: tiro com impacto grave, estalo mais nítido e cauda de ambiente (veja [Sons de armas](#sons-de-armas)). Processados na hora a partir dos sons do seu próprio jogo; `NocturneFix --som-original` volta aos originais.
+- **1.7** — **som renovado** nos quatro jogos: **sons de armas remasterizados** (impacto grave, estalo mais nítido, cauda de ambiente), processados na hora a partir dos sons do seu próprio jogo, e **áudio moderno com DSOAL + OpenAL Soft** (DirectSound3D/EAX, 48 kHz, som 3D para fone com `--fone`). Veja [Som](#sons-de-armas). `NocturneFix --som-original` volta tudo ao original.
 - **1.6.3** — corrige um bug do próprio fix: depois de **~30 minutos de jogo** o relógio do jogo parava e o jogo "congelava" (por exemplo, ao fechar o menu de pausa). Atualize se você usa qualquer versão anterior com a correção de carregamentos.
 - **1.6.2 / 1.6.1** — some a **listra fina nas bordas** da tela (defeito das imagens de fundo originais, visível quando ampliadas); Blair Witch: não fecha mais ao repetir uma fala antes de ela acabar.
 - **1.6** — suporte a **Blair Witch Volume I, II e III**.
@@ -46,6 +46,18 @@ Os disparos originais são gravações mono de 22 kHz de 1999, abafadas e sem pe
 | Blair Witch III | flintlock, blunderbuss, cajados (fogo, raio, sagrado, queimar), explosões, tempestade (13) |
 
 Nenhum som vem dentro do patcher: tudo é calculado a partir dos arquivos do seu jogo (leva poucos segundos). Os sons novos são **anexados no fim do `.POD`** e só as entradas da tabela apontam para eles; os dados originais continuam no arquivo. **Para voltar aos sons originais:** `NocturneFix.exe --som-original` (restaura a tabela, guardada em `SOUND.POD.nfsom`/`HH_SOUNDS.POD.nfsom`, e devolve o `.POD` ao tamanho original). Com o jogo aberto o `.POD` fica bloqueado e os sons não são alterados: feche o jogo e rode de novo.
+
+### Áudio moderno (DSOAL)
+
+O NocturneFix instala o **[DSOAL](https://github.com/kcat/dsoal)** (`dsound.dll` + `dsoal-aldrv.dll`, binários oficiais sem modificação, LGPL), que roda o DirectSound3D e o EAX do jogo em cima do **OpenAL Soft**:
+
+- mixagem em **48 kHz** com reamostragem de alta qualidade (`bsinc24`) e reverb EAX;
+- o `system\nocturne.ini` (ou `bw3.ini`) passa a usar o caminho de áudio "por hardware", que o DSOAL oferece (`HwMixingEnabled=1`, ou `AccelEnabled=2` no Vol. III, e `MaxSwLatency=0.15`); os valores anteriores ficam em `nfsom-audio.ini`;
+- **joga de fone?** Rode `NocturneFix.exe --fone`: liga o **HRTF** (som 3D binaural: dá para ouvir se o som vem de trás, de cima). Em caixas de som o HRTF piora, por isso vem desligado; `--caixas` desliga de novo. A escolha fica no `alsoft.ini` da pasta do jogo (um `alsoft.ini` seu, sem a marca do NocturneFix, é mantido);
+- no Wine, o patcher grava `AppDefaults\<exe>\DllOverrides dsound=native,builtin` (no Windows o jogo já usa a `dsound.dll` da própria pasta);
+- se já existir outro `dsound.dll` na pasta (outro wrapper), o DSOAL não é instalado.
+
+Licenças e links do código-fonte (versões exatas: DSOAL `7ce0fbd`, OpenAL Soft 1.25.2 `f9745d281`) vão junto, em `DSOAL-LICENCAS.txt` na pasta do jogo ([`licenses/DSOAL-LICENCAS.txt`](licenses/DSOAL-LICENCAS.txt) no repositório). `--som-original` remove o DSOAL, o `alsoft.ini` e a regra do Wine e volta o ini de som ao que era.
 
 A resolução inicial é escolhida pela sua tela: a maior da lista que cabe nela com a mesma proporção (por exemplo 1920×1080 num monitor Full HD). Dá para trocar no jogo em **Options → Graphic options → Resolution**.
 
@@ -102,7 +114,7 @@ O NocturneFix:
 - salva o exe oficial sem correções como **`nocturne.exe.orig`**;
 - aplica as correções;
 - instala o `tridx9.dll` (renderizador Direct3D 9) e configura o `system\nocturne.ini` para usá-lo;
-- remasteriza os sons de armas no `SOUND.POD` ([Sons de armas](#sons-de-armas));
+- remasteriza os sons de armas no `SOUND.POD` ([Sons de armas](#sons-de-armas)) e instala o DSOAL ([Áudio moderno](#áudio-moderno-dsoal));
 - no Wine, também define `csmt=0` (menos uso de CPU) e o driver gráfico `wayland,x11`.
 
 **Para desfazer:** sons de armas: `NocturneFix.exe --som-original`. Exe: apague o `nocturne.exe` e renomeie `nocturne.exe.orig` para `nocturne.exe`. Para voltar só ao renderizador original (DirectX 7), troque `rendererDLLPath=tridx9.dll` por `rendererDLLPath=tridx7.dll` em `system\nocturne.ini` e use uma resolução de até 1024 linhas.
@@ -167,6 +179,8 @@ Não precisa de Windows nem de MinGW, só de LLVM no Linux e dos headers do Wind
 cd src && ./build.sh      # requer clang, lld, llvm (llvm-dlltool, llvm-rc) e wine (headers)
 ```
 
+O DSOAL entra sem modificação a partir de `src/dsoal/` (não versionado; `dsound.dll` e `dsoal-aldrv.dll` da pasta Win32 do `DSOAL.zip` "latest-master" de [kcat/dsoal](https://github.com/kcat/dsoal/releases), conferidos por SHA-256 no `build.sh`; outra pasta com `DSOAL=`).
+
 O patch oficial entra como um pacote de deltas (`src/v52delta.bin`) que **não fica no repositório**, porque contém dados do jogo. Para gerá-lo, você precisa dos arquivos da 1.0 e dos mesmos arquivos já na 1.00.52: `tools/mk_v52delta.py pasta_1.0 pasta_1.00.52 src/v52delta.bin` (veja [`docs/TECNICO.md`](docs/TECNICO.md)).
 
 As correções do Blair Witch também entram como deltas (`src/bwdelta.bin`, só com os bytes das correções), gerados a partir dos três exes originais: `tools/mk_bwdelta.py vol1/nocturne.exe vol2/blairwitch2.exe vol3/bw3.exe src/bwdelta.bin`. A referência em Python é o [`tools/patch_bw.py`](tools/patch_bw.py); o `build.sh` compila também a variante do renderizador (`src/build_bw.sh`, `-DBW`).
@@ -185,7 +199,7 @@ Detalhes técnicos de cada bug e de cada endereço estão em [`docs/TECNICO.md`]
 
 ## Aviso legal
 
-Projeto de fã, sem relação com a Terminal Reality, a Gathering of Developers ou os atuais detentores dos direitos. *Nocturne* é propriedade dos respectivos donos. Este repositório contém apenas o patcher (licença MIT) e **não distribui nenhum arquivo do jogo**. O executável publicado inclui, como deltas, as alterações do patch oficial 1.00.52, distribuído gratuitamente pela Gathering of Developers em 2000. Use apenas com uma cópia que você possua.
+Projeto de fã, sem relação com a Terminal Reality, a Gathering of Developers ou os atuais detentores dos direitos. *Nocturne* é propriedade dos respectivos donos. Este repositório contém apenas o patcher (licença MIT) e **não distribui nenhum arquivo do jogo**. O executável publicado embute o DSOAL e o OpenAL Soft (LGPL, de Chris Robinson e colaboradores), sem modificação, com licenças e links do código-fonte em `licenses/DSOAL-LICENCAS.txt`. O executável publicado inclui, como deltas, as alterações do patch oficial 1.00.52, distribuído gratuitamente pela Gathering of Developers em 2000. Use apenas com uma cópia que você possua.
 
 ---
 
@@ -209,6 +223,8 @@ Projeto de fã, sem relação com a Terminal Reality, a Gathering of Developers 
 **Blair Witch Volume I, II and III** (same engine, English versions) are supported since 1.6: put `NocturneFix.exe` in the volume's folder and run it. It patches the exe (8-bit crash, timer/slow loads, 60 FPS limiter, resolution menu up to 1920×1200, closing the window now quits instead of leaving the game running invisibly, no crash when a voice line is replayed before it ends) and installs a Blair Witch build of the Direct3D 9 renderer **as `tridx7.dll`** (the game rewrites `rendererDLLPath` to `tridx7.dll`), which also fixes black characters under Wine. Originals are kept as `.orig`. Tested on Linux/Wine only.
 
 **Remastered weapon sounds (1.7)** in all four games: the 22 kHz mono gunshots get a synthesized low-end punch, a restored crack (harmonic exciter, saturation, compression) and a ~2.5 s environment tail (convolution), at 48 kHz, level-matched and still mono for 3D positioning. Nothing is shipped: the patcher processes the WAVs already in your game's `.POD`, appends the new ones to the end of the file and repoints only the table entries. `NocturneFix.exe --som-original` restores the original table (kept in `*.POD.nfsom`) and truncates the file back.
+
+**Modern audio (1.7):** installs unmodified [DSOAL](https://github.com/kcat/dsoal) builds (DirectSound3D/EAX on top of OpenAL Soft, LGPL; commit `7ce0fbd`, OpenAL Soft 1.25.2 `f9745d281`; licenses and source links in `DSOAL-LICENCAS.txt`): 48 kHz output with `bsinc24` resampling, the game's hardware audio path enabled in its ini, and on Wine an `AppDefaults` `dsound=native,builtin` override. Playing on headphones? Run `NocturneFix.exe --fone` for HRTF (binaural 3D sound); `--caixas` turns it off. `--som-original` removes it all.
 
 Running a newer `NocturneFix.exe` over an older install upgrades it automatically (including to 1.00.52). The renderer also recovers from Direct3D 9 device loss (alt-tab) and keeps CPU usage on par with the original renderer.
 
