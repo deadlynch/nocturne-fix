@@ -78,3 +78,15 @@ O jogo carrega o renderizador pelo nome em `rendererDLLPath` e conversa com ele 
 - **Anisotrópico:** quando o jogo pede filtro linear de minificação, usa `D3DTEXF_ANISOTROPIC` até o máximo do hardware (padrão 16x).
 - **Vsync:** `D3DPRESENT_INTERVAL_ONE`.
 - Padrões embutidos no DLL (`d3d9Upscale=1`, `d3d9Sharpen=50`, `d3d9Aniso=16`, `d3d9VSync=1`), sobrescrevíveis em `system\render.ini`. Na prática, o bicúbico sozinho muda pouco (a fonte já é borrada); o ganho visível vem da nitidez.
+
+## 9. Robustez e consumo do tridx9 (v1.4)
+
+**Dispositivo perdido (alt-tab).** Os recursos em `D3DPOOL_DEFAULT` (backbuffer, Z, hold buffer, render target da nitidez, cópias master do Z e state blocks) ficam em `release_default_res`/`create_default_res`. Quando o `Present` devolve `D3DERR_DEVICELOST`, o renderizador para de desenhar e os locks do jogo recebem um buffer descartável. Quando `TestCooperativeLevel` devolve `D3DERR_DEVICENOTRESET`, ele libera esses recursos, chama `Reset`, recria tudo e reaplica os estados. As texturas (`MANAGED`) sobrevivem. A chave `d3d9DebugReset=N` em `render.ini` força esse caminho a cada N segundos, para teste.
+
+**Bug achado no caminho:** o `set_flags` só aplica um estado quando o bit correspondente muda. Depois do `Reset`, o "anterior" marcado como `0xffffffff` escondia bits já ligados (o teste de Z, por exemplo), e os personagens ficavam translúcidos. Agora o primeiro polígono depois de um `Reset` reaplica todos os estados.
+
+**Consumo** (medido em 1920×1200: CPU de 27 W → 14 W, igual ao renderizador DX7 original em 1440×900):
+- **HUD em camada:** em vez de travar o backbuffer, o que obrigava a ler 9 MB da GPU por quadro, o `lockFrame` entrega um buffer na RAM preenchido com uma cor marcadora. No `unlockFrame`, uma varredura SSE2 acha o retângulo alterado, só ele sobe para uma textura (marcador = transparente), é desenhado com alpha test, e depois é repintado com o marcador. O jogo só escreve pixels no HUD, com uma exceção: o cursor dos menus é desenhado com XOR `0x00FF00`, e é aproximado como verde, já que o fundo do menu é escuro. Chave: `d3d9HudOverlay`.
+- **Master Z na GPU:** Z em `D24X8` e cópias master como superfícies de profundidade, salvas e restauradas com `StretchRect` (o jogo sempre pede a tela inteira). Se o driver recusar a cópia de profundidade, volta ao `D16_LOCKABLE` + `memcpy`. Depois de um `Reset`, o master fica inválido até a próxima troca de câmera, e nesse intervalo o Z é só limpo. Chave: `d3d9ZGpu`.
+
+Os ~60 avisos por segundo `GL_INVALID_OPERATION ... required buffer is missing` no log do Wine vêm do menu 2D (DirectDraw de 8 bits do próprio exe, antes de o renderizador 3D existir) e são inofensivos.

@@ -11,6 +11,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <d3d9.h>
+#include <emmintrin.h>
 
 #define API __cdecl
 typedef unsigned char u8; typedef unsigned short u16; typedef unsigned int u32;
@@ -44,6 +45,13 @@ static IDirect3DSurface9 *g_bb, *g_z, *g_hold;
 /* melhorias (render.ini [Graphics]): d3d9Upscale, d3d9Aniso, d3d9VSync */
 static IDirect3DTexture9 *g_holdtex, *g_rttex; static IDirect3DPixelShader9 *g_upps, *g_casps; static IDirect3DStateBlock9 *g_sb;
 static int ini_upscale = 1, ini_aniso = 16, ini_vsync = 1, ini_sharpen = 50, g_maxaniso = 1;
+/* dispositivo perdido (alt-tab etc.) */
+static D3DPRESENT_PARAMETERS g_pp; static int g_lost, ini_debugreset, dbg_nozrestore, dbg_nolockframe;
+/* HUD em camada: o jogo desenha num buffer na RAM (cor marcadora = transparente); só o retângulo alterado sobe para a GPU */
+#define HUDKEY 0x00FE01FDu
+static int ini_hudoverlay = 1, g_hudmode;
+/* master Z na GPU (StretchRect entre superfícies de profundidade); fallback: CPU com D16_LOCKABLE */
+static int ini_zgpu = 1, g_zgpu; static IDirect3DSurface9 *g_mz[8]; static int g_mzvalid[8]; static u32 *g_hud; static IDirect3DTexture9 *g_hudtex; static IDirect3DStateBlock9 *g_hudsb; static DWORD g_lastdbg; static u8 *g_dummy;
 static HWND g_hwnd; static int g_card;
 static u32 g_cfg[35];                   /* ponteiros para variáveis do jogo (struct passada no init) */
 #define CFG(i) ((int *)g_cfg[i])
@@ -76,6 +84,7 @@ static int g_fogr, g_fogg, g_fogb, g_tmb = 2, g_textured;
 static u8 *g_coltab_rgb; static u16 *g_coltab16;
 
 static void flush(void);
+static int try_restore(void); static void set_lost(const char *onde); static int device_reset(void); static int lock_rows(IDirect3DSurface9 *s, int rows);
 
 /* ---------- render states D3D7 -> D3D9 ---------- */
 static void rs(u32 id, u32 val) {
@@ -133,32 +142,35 @@ static void flush(void) {
 
 /* ---------- estados por flags do polígono (porte de 0x10003f10) ---------- */
 static int g_fogval, g_fogspec;   /* DAT_10236908 / DAT_10240610 */
+static int g_forceflags;   /* 1 = reaplica todos os estados no próximo polígono (início e após Reset) */
 static void set_flags(u32 f) {
+    u32 ch;
     if (g_srcalpha && (f & 1)) f |= 0x22;
+    ch = g_forceflags ? 0xffffffffu : (f ^ g_flags_prev); g_forceflags = 0;
     if (*CFG(24) != g_bilinear_prev) {
         flush(); tss(16, *CFG(24) ? 2 : 1); tss(17, *CFG(24) ? 2 : 1); g_bilinear_prev = *CFG(24);
     }
-    if ((f ^ g_flags_prev) & 0x20) rs(19, (f & 0x20) ? 5 : 2);
+    if (ch & 0x20) rs(19, (f & 0x20) ? 5 : 2);
     if (f & 0x20) f &= ~8u;
     if (*CFG(9) != g_additive_prev) {
         g_additive_prev = *CFG(9);
         if (g_additive_prev == 0) { rs(20, 6); if (ini_premul) rs(19, 5); }
         else if (g_additive_prev == 1) { rs(20, 2); if (ini_premul) rs(19, 2); }
     }
-    if ((f ^ g_flags_prev) & 1) { flush(); if (!(f & 1)) { tss(1, 1); } else g_boundtex = (IDirect3DTexture9 *)1; }
+    if (ch & 1) { flush(); if (!(f & 1)) { tss(1, 1); } else g_boundtex = (IDirect3DTexture9 *)1; }
     if ((f & 1) && g_curtex != g_boundtex) {
         flush(); g_boundtex = g_curtex;
         tss(1, 4); tss(16, *CFG(24) ? 2 : 1); tss(17, *CFG(24) ? 2 : 1); tss(18, *CFG(27) ? 3 : 1);
         IDirect3DDevice9_SetTexture(g_dev, 0, (IDirect3DBaseTexture9 *)g_curtex);
     }
     if (*CFG(27) != g_mipfilt_prev) { g_mipfilt_prev = *CFG(27); flush(); tss(18, g_mipfilt_prev ? 3 : 1); }
-    if ((f ^ g_flags_prev) & 2) {
+    if (ch & 2) {
         if (f & 2) { rs(27, 1); rs(15, 1); rs(21, 4); } else { rs(27, 0); rs(15, 0); rs(21, 2); }
         if (f & 1) tss(1, 4);
     }
-    if ((f ^ g_flags_prev) & 4) rs(9, (f & 4) ? 2 : 1);
-    if ((f ^ g_flags_prev) & 8) rs(28, (f & 8) ? 1 : 0);
-    if ((f ^ g_flags_prev) & 0xc0) {
+    if (ch & 4) rs(9, (f & 4) ? 2 : 1);
+    if (ch & 8) rs(28, (f & 8) ? 1 : 0);
+    if (ch & 0xc0) {
         if (!(f & 0xc0)) { rs(7, 0); rs(14, 0); rs(23, 8); }
         else if ((f & 0xc0) == 0xc0) { rs(7, 1); rs(14, 1); rs(23, 4); }
         else if (f & 0x40) { rs(7, 1); rs(14, 0); rs(23, 4); }
@@ -340,6 +352,7 @@ int API APIDLLsetMipMapLevel(void) { return 1; }
 /* ---------- cena / quadro ---------- */
 int API APIDLLbeginScene(void) {
     if (g_inscene || !g_dev) return 0;
+    if (g_lost && !try_restore()) return 0;
     if (FAILED(IDirect3DDevice9_BeginScene(g_dev))) return 0;
     g_inscene = 1; return 1;
 }
@@ -350,9 +363,17 @@ int API APIDLLendScene(void) {
 }
 int API APIDLLsync(void) { flush(); return 1; }
 int API APIDLLtoggle(void) {
+    HRESULT hr;
     if (!g_dev || g_framelocked) return 1;
     if (g_inscene) APIDLLendScene();
-    IDirect3DDevice9_Present(g_dev, 0, 0, 0, 0);
+    if (g_lost) { try_restore(); return 1; }
+    hr = IDirect3DDevice9_Present(g_dev, 0, 0, 0, 0);
+    if (hr == D3DERR_DEVICELOST) set_lost("Present");
+    else if (ini_debugreset > 0) {   /* teste: força o caminho de Reset a cada N segundos */
+        DWORD t = GetTickCount();
+        if (!g_lastdbg) g_lastdbg = t;
+        if (t - g_lastdbg >= (DWORD)ini_debugreset * 1000) { g_lastdbg = t; lg("reset de teste"); if (!device_reset()) set_lost("reset de teste"); }
+    }
     return 1;
 }
 int API APIDLLclear(void) {
@@ -385,7 +406,15 @@ int API APIDLLsetFogColor(int r, int g, int b) {
 /* master Z: Z de 16 bits travável, salvo/restaurado pela CPU */
 int API APIDLLmasterZBuffer(int i) {
     D3DLOCKED_RECT lr; int y;
-    if (i < 0 || i >= ini_masterZ || !g_masterz[i] || !g_z) return 0;
+    if (i < 0 || i >= ini_masterZ || !g_z || g_lost) return 0;
+    if (g_zgpu) {
+        int was = g_inscene;
+        if (was) APIDLLendScene();
+        g_mzvalid[i] = SUCCEEDED(IDirect3DDevice9_StretchRect(g_dev, g_z, 0, g_mz[i], 0, D3DTEXF_NONE));
+        if (was) APIDLLbeginScene();
+        return 1;
+    }
+    if (!g_masterz[i]) return 0;
     flush();
     if (FAILED(IDirect3DSurface9_LockRect(g_z, &lr, 0, D3DLOCK_READONLY))) { lg("lock Z (master) falhou"); return 0; }
     for (y = 0; y < H; y++) memcpy(g_masterz[i] + y * W, (u8 *)lr.pBits + y * lr.Pitch, W * 2);
@@ -394,7 +423,17 @@ int API APIDLLmasterZBuffer(int i) {
 }
 int API APIDLLrestoreZBuffer(int i, int x0, int y0, int x1, int y1) {
     D3DLOCKED_RECT lr; RECT rc; int y, w;
-    if (i < 0 || i >= ini_masterZ || !g_masterz[i] || !g_z) return 0;
+    if (i < 0 || i >= ini_masterZ || !g_z || g_lost) return 0;
+    if (dbg_nozrestore) return 1;
+    if (g_zgpu) {   /* restaura a tela inteira (o jogo sempre pede a tela inteira) */
+        int was = g_inscene;
+        if (was) APIDLLendScene();
+        if (g_mzvalid[i]) IDirect3DDevice9_StretchRect(g_dev, g_mz[i], 0, g_z, 0, D3DTEXF_NONE);
+        else IDirect3DDevice9_Clear(g_dev, 0, 0, D3DCLEAR_ZBUFFER, 0, 1.0f, 0);   /* master perdido (Reset): até a próxima câmera */
+        if (was) APIDLLbeginScene();
+        return 1;
+    }
+    if (!g_masterz[i]) return 0;
     if (x0 < 0) x0 = 0; if (y0 < 0) y0 = 0; if (x1 >= W) x1 = W - 1; if (y1 >= H) y1 = H - 1;
     if (x1 < x0 || y1 < y0) return 1;
     rc.left = x0; rc.top = y0; rc.right = x1 + 1; rc.bottom = y1 + 1; w = (x1 - x0 + 1) * 2;
@@ -408,19 +447,102 @@ int API APIDLLrestoreZBuffer(int i, int x0, int y0, int x1, int y1) {
 /* acesso direto da CPU à tela (HUD) e ao hold buffer (fundos) */
 static int lock_rows(IDirect3DSurface9 *s, int rows) {
     D3DLOCKED_RECT lr; int i;
-    if (!s || FAILED(IDirect3DSurface9_LockRect(s, &lr, 0, 0))) return 0;
+    if (g_lost || !s || FAILED(IDirect3DSurface9_LockRect(s, &lr, 0, 0))) {
+        if (!g_dummy) return 0;   /* perdido: o jogo escreve num buffer descartável */
+        for (i = 0; i < H; i++) g_rows[i] = (int)(g_dummy + (i < rows ? i : rows - 1) * W * 4);
+        return 2;
+    }
     for (i = 0; i < H; i++) g_rows[i] = (int)((u8 *)lr.pBits + (i < rows ? i : rows - 1) * lr.Pitch);
     return 1;
 }
-static void unlock_rows(IDirect3DSurface9 *s) { int i; for (i = 0; i < H; i++) g_rows[i] = g_rows_saved[i]; if (s) IDirect3DSurface9_UnlockRect(s); }
+static int g_rowsdummy;
+static void unlock_rows(IDirect3DSurface9 *s) { int i; for (i = 0; i < H; i++) g_rows[i] = g_rows_saved[i]; if (s && !g_rowsdummy) IDirect3DSurface9_UnlockRect(s); g_rowsdummy = 0; }
+/* linha inteira ainda com a cor marcadora? (4 pixels por vez, SSE2) */
+static int hud_row_clean(const u32 *r) {
+    const __m128i key = _mm_set1_epi32((int)HUDKEY), msk = _mm_set1_epi32(0x00ffffff);
+    int x = 0;
+    for (; x + 4 <= W; x += 4) {
+        __m128i v = _mm_and_si128(_mm_loadu_si128((const __m128i *)(r + x)), msk);
+        if (_mm_movemask_epi8(_mm_cmpeq_epi32(v, key)) != 0xffff) return 0;
+    }
+    for (; x < W; x++) if ((r[x] & 0x00ffffffu) != HUDKEY) return 0;
+    return 1;
+}
+static void hud_compose(void) {
+    int x, y, x0 = W, x1 = -1, y0 = H, y1 = -1;
+    for (y = 0; y < H; y++) {
+        const u32 *r = g_hud + y * W; int a = -1, b = -1;
+        if (hud_row_clean(r)) continue;
+        for (x = 0; x < W; x++) if ((r[x] & 0x00ffffffu) != HUDKEY) { a = x; break; }
+        for (x = W - 1; x >= a; x--) if ((r[x] & 0x00ffffffu) != HUDKEY) { b = x; break; }
+        if (a < x0) x0 = a; if (b > x1) x1 = b; if (y < y0) y0 = y; y1 = y;
+    }
+    if (x1 < 0) return;   /* nada desenhado neste quadro */
+    {   D3DLOCKED_RECT lr; RECT rc; rc.left = x0; rc.top = y0; rc.right = x1 + 1; rc.bottom = y1 + 1;
+        if (SUCCEEDED(IDirect3DTexture9_LockRect(g_hudtex, 0, &lr, &rc, 0))) {
+            for (y = y0; y <= y1; y++) {
+                u32 *src = g_hud + y * W, *dst = (u32 *)((u8 *)lr.pBits + (y - y0) * lr.Pitch);
+                for (x = x0; x <= x1; x++) {
+                    u32 c = src[x] & 0x00ffffffu;
+                    if (c == HUDKEY) dst[x - x0] = 0;
+                    else if ((c ^ HUDKEY) == 0x00ff00u) dst[x - x0] = 0xff1eef1eu;   /* cursor desenhado com XOR verde (sobre fundo escuro) */
+                    else dst[x - x0] = c | 0xff000000u;
+                    src[x] = HUDKEY;
+                }
+            }
+            IDirect3DTexture9_UnlockRect(g_hudtex, 0);
+        }
+    }
+    if (g_lost || !g_hudsb) return;
+    {   float u0 = (float)x0 / W, v0 = (float)y0 / H, u1 = (float)(x1 + 1) / W, v1 = (float)(y1 + 1) / H;
+        struct { float x, y, z, rhw, u, v; } q[4] = {
+            { x0 - 0.5f, y0 - 0.5f, 0, 1, u0, v0 }, { x1 + 0.5f, y0 - 0.5f, 0, 1, u1, v0 },
+            { x0 - 0.5f, y1 + 0.5f, 0, 1, u0, v1 }, { x1 + 0.5f, y1 + 0.5f, 0, 1, u1, v1 } };
+        if (FAILED(IDirect3DDevice9_BeginScene(g_dev))) return;
+        IDirect3DStateBlock9_Capture(g_hudsb);
+        IDirect3DDevice9_SetPixelShader(g_dev, 0);
+        IDirect3DDevice9_SetFVF(g_dev, D3DFVF_XYZRHW | D3DFVF_TEX1);
+        IDirect3DDevice9_SetTexture(g_dev, 0, (IDirect3DBaseTexture9 *)g_hudtex);
+        IDirect3DDevice9_SetTextureStageState(g_dev, 0, D3DTSS_COLOROP, D3DTOP_SELECTARG1);
+        IDirect3DDevice9_SetTextureStageState(g_dev, 0, D3DTSS_COLORARG1, D3DTA_TEXTURE);
+        IDirect3DDevice9_SetTextureStageState(g_dev, 0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1);
+        IDirect3DDevice9_SetTextureStageState(g_dev, 0, D3DTSS_ALPHAARG1, D3DTA_TEXTURE);
+        IDirect3DDevice9_SetSamplerState(g_dev, 0, D3DSAMP_MINFILTER, D3DTEXF_POINT);
+        IDirect3DDevice9_SetSamplerState(g_dev, 0, D3DSAMP_MAGFILTER, D3DTEXF_POINT);
+        IDirect3DDevice9_SetSamplerState(g_dev, 0, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
+        IDirect3DDevice9_SetRenderState(g_dev, D3DRS_ZENABLE, FALSE);
+        IDirect3DDevice9_SetRenderState(g_dev, D3DRS_ZWRITEENABLE, FALSE);
+        IDirect3DDevice9_SetRenderState(g_dev, D3DRS_ALPHABLENDENABLE, FALSE);
+        IDirect3DDevice9_SetRenderState(g_dev, D3DRS_ALPHATESTENABLE, TRUE);
+        IDirect3DDevice9_SetRenderState(g_dev, D3DRS_ALPHAREF, 0x80);
+        IDirect3DDevice9_SetRenderState(g_dev, D3DRS_ALPHAFUNC, D3DCMP_GREATEREQUAL);
+        IDirect3DDevice9_SetRenderState(g_dev, D3DRS_FOGENABLE, FALSE);
+        IDirect3DDevice9_SetRenderState(g_dev, D3DRS_CULLMODE, D3DCULL_NONE);
+        IDirect3DDevice9_DrawPrimitiveUP(g_dev, D3DPT_TRIANGLESTRIP, 2, q, sizeof q[0]);
+        IDirect3DStateBlock9_Apply(g_hudsb);
+        IDirect3DDevice9_EndScene(g_dev);
+    }
+}
 int API APIDLLlockFrame(void) {
     if (g_inscene) APIDLLendScene();
     if (g_framelocked) return 1;
-    if (!lock_rows(g_bb, H)) return 0;
+    if (g_hud && g_hudtex) {   /* HUD em camada: sem ler a GPU */
+        int i; for (i = 0; i < H; i++) g_rows[i] = (int)(g_hud + i * W);
+        g_hudmode = 1; g_framelocked = 1; return 1;
+    }
+    if (g_lost) try_restore();
+    if (dbg_nolockframe) { int i; for (i = 0; i < H; i++) g_rows[i] = (int)(g_dummy + i * W * 4); g_rowsdummy = 1; g_framelocked = 1; return 1; }
+    {   int r = lock_rows(g_bb, H); if (!r) return 0; g_rowsdummy = (r == 2); }
     g_framelocked = 1; return 1;
 }
 int API APIDLLunlockFrame(void) {
     if (!g_framelocked) return 0;
+    if (g_hudmode) {
+        int i; for (i = 0; i < H; i++) g_rows[i] = g_rows_saved[i];
+        g_framelocked = 0; g_hudmode = 0;
+        if (g_dev) hud_compose();
+        return 1;
+    }
     g_framelocked = 0; unlock_rows(g_bb); return 1;
 }
 /* fundo pré-renderizado 640x480 -> tela inteira com bicúbico Catmull-Rom (pixel shader) */
@@ -463,6 +585,8 @@ static void draw_upscaled_hold(void) {
     if (began) IDirect3DDevice9_EndScene(g_dev);
 }
 int API APIDLLlockHoldBuffer(void) {
+    if (g_lost) try_restore();
+    if (g_lost) { int r = lock_rows(0, 480); g_rowsdummy = 1; return r ? 1 : 0; }
     if (g_holdtex) {
         D3DLOCKED_RECT lr; int i;
         if (FAILED(IDirect3DTexture9_LockRect(g_holdtex, 0, &lr, 0, 0))) return 0;
@@ -472,6 +596,7 @@ int API APIDLLlockHoldBuffer(void) {
     return lock_rows(g_hold, 480);
 }
 int API APIDLLunlockHoldBuffer(void) {
+    if (g_rowsdummy) { unlock_rows(0); return 1; }
     if (g_holdtex) {
         int i; for (i = 0; i < H; i++) g_rows[i] = g_rows_saved[i];
         IDirect3DTexture9_UnlockRect(g_holdtex, 0);
@@ -514,35 +639,18 @@ static IDirect3DPixelShader9 *compile_ps(PD3DCOMPILE comp, const char *src, int 
     if (FAILED(IDirect3DDevice9_CreatePixelShader(g_dev, (const DWORD *)code->v->Ptr(code), &ps))) ps = 0;
     code->v->Release(code); return ps;
 }
-static void init_upscaler(void) {
-    HMODULE h = LoadLibraryA("d3dcompiler_47.dll"); PD3DCOMPILE comp; D3DBLOBX *code = 0, *err = 0; HRESULT hr;
+static void init_upscaler(void) {   /* compila os shaders (sobrevivem ao Reset) */
+    HMODULE h = LoadLibraryA("d3dcompiler_47.dll"); PD3DCOMPILE comp;
     if (!h) h = LoadLibraryA("d3dcompiler_43.dll");
     if (!h) { lg("d3dcompiler indisponível: fundos com filtro simples"); return; }
     comp = (PD3DCOMPILE)GetProcAddress(h, "D3DCompile");
     if (!comp) return;
-    (void)code; (void)err; (void)hr;
     g_upps = compile_ps(comp, UPSCALE_HLSL, sizeof UPSCALE_HLSL - 1, "upscale");
-    if (g_upps && ini_sharpen > 0) {
-        g_casps = compile_ps(comp, CAS_HLSL, sizeof CAS_HLSL - 1, "cas");
-        if (g_casps && FAILED(IDirect3DDevice9_CreateTexture(g_dev, W, H, 1, D3DUSAGE_RENDERTARGET, D3DFMT_X8R8G8B8, D3DPOOL_DEFAULT, &g_rttex, 0))) {
-            IDirect3DPixelShader9_Release(g_casps); g_casps = 0; g_rttex = 0; }
-    }
-    if (g_upps && SUCCEEDED(IDirect3DDevice9_CreateStateBlock(g_dev, D3DSBT_ALL, &g_sb)) &&
-        SUCCEEDED(IDirect3DDevice9_CreateTexture(g_dev, 640, 480, 1, D3DUSAGE_DYNAMIC, D3DFMT_X8R8G8B8, D3DPOOL_DEFAULT, &g_holdtex, 0))) {
-        D3DLOCKED_RECT lr; int y;
-        if (SUCCEEDED(IDirect3DTexture9_LockRect(g_holdtex, 0, &lr, 0, D3DLOCK_DISCARD))) { for (y = 0; y < 480; y++) memset((u8 *)lr.pBits + y * lr.Pitch, 0, 640 * 4); IDirect3DTexture9_UnlockRect(g_holdtex, 0); }
-        lg("fundos: upscaling bicúbico (Catmull-Rom)%s ativo", g_casps ? " + nitidez CAS" : "");
-    } else {
-        if (g_holdtex) { IDirect3DTexture9_Release(g_holdtex); g_holdtex = 0; }
-        if (g_sb) { IDirect3DStateBlock9_Release(g_sb); g_sb = 0; }
-        if (g_upps) { IDirect3DPixelShader9_Release(g_upps); g_upps = 0; }
-    if (g_casps) { IDirect3DPixelShader9_Release(g_casps); g_casps = 0; }
-    if (g_rttex) { IDirect3DTexture9_Release(g_rttex); g_rttex = 0; }
-    }
+    if (g_upps && ini_sharpen > 0) g_casps = compile_ps(comp, CAS_HLSL, sizeof CAS_HLSL - 1, "cas");
 }
 void API APIDLLGetDisplayContext(HDC *dc) {
     *dc = 0;
-    if (g_bb) { if (g_framelocked) { IDirect3DSurface9_UnlockRect(g_bb); g_lockpending = 1; g_framelocked = 0; }
+    if (g_bb) { if (g_framelocked && !g_hudmode) { IDirect3DSurface9_UnlockRect(g_bb); g_lockpending = 1; g_framelocked = 0; }
                 if (FAILED(IDirect3DSurface9_GetDC(g_bb, dc))) *dc = 0; }
 }
 void API APIDLLReleaseDisplayContext(HDC dc) {
@@ -562,25 +670,93 @@ int API APIDLLsetColorTable16(u8 *rgb, u16 *out) {
 }
 
 /* ---------- dispositivo ---------- */
+static void initial_states(void);
+/* recursos em D3DPOOL_DEFAULT (+ state block): precisam sair antes do Reset e voltar depois */
+static void release_default_res(void) {
+    if (g_framelocked && g_bb) { IDirect3DSurface9_UnlockRect(g_bb); }
+    if (g_hold) { IDirect3DSurface9_Release(g_hold); g_hold = 0; }
+    if (g_holdtex) { IDirect3DTexture9_Release(g_holdtex); g_holdtex = 0; }
+    if (g_rttex) { IDirect3DTexture9_Release(g_rttex); g_rttex = 0; }
+    if (g_sb) { IDirect3DStateBlock9_Release(g_sb); g_sb = 0; }
+    if (g_hudsb) { IDirect3DStateBlock9_Release(g_hudsb); g_hudsb = 0; }
+    if (g_z) { IDirect3DSurface9_Release(g_z); g_z = 0; }
+    {   int i; for (i = 0; i < 8; i++) { if (g_mz[i]) { IDirect3DSurface9_Release(g_mz[i]); g_mz[i] = 0; } g_mzvalid[i] = 0; } }
+    if (g_bb) { IDirect3DSurface9_Release(g_bb); g_bb = 0; }
+    g_inscene = 0; g_boundtex = 0;
+}
+static void create_default_res(void) {
+    HRESULT hr;
+    IDirect3DDevice9_GetBackBuffer(g_dev, 0, 0, D3DBACKBUFFER_TYPE_MONO, &g_bb);
+    g_zgpu = 0;
+    if (ini_zgpu && ini_masterZ > 0 &&
+        SUCCEEDED(IDirect3DDevice9_CreateDepthStencilSurface(g_dev, W, H, D3DFMT_D24X8, D3DMULTISAMPLE_NONE, 0, FALSE, &g_z, 0))) {
+        int i, ok = 1;
+        for (i = 0; i < ini_masterZ && ok; i++)
+            ok = SUCCEEDED(IDirect3DDevice9_CreateDepthStencilSurface(g_dev, W, H, D3DFMT_D24X8, D3DMULTISAMPLE_NONE, 0, FALSE, &g_mz[i], 0));
+        IDirect3DDevice9_SetDepthStencilSurface(g_dev, g_z);
+        if (ok) ok = SUCCEEDED(IDirect3DDevice9_StretchRect(g_dev, g_z, 0, g_mz[0], 0, D3DTEXF_NONE));   /* o driver aceita cópia de profundidade? */
+        if (ok) g_zgpu = 1;
+        else {
+            lg("cópia de Z na GPU indisponível: master Z pela CPU");
+            for (i = 0; i < 8; i++) if (g_mz[i]) { IDirect3DSurface9_Release(g_mz[i]); g_mz[i] = 0; }
+            IDirect3DDevice9_SetDepthStencilSurface(g_dev, 0); IDirect3DSurface9_Release(g_z); g_z = 0;
+        }
+    }
+    if (!g_z) {
+        hr = IDirect3DDevice9_CreateDepthStencilSurface(g_dev, W, H, D3DFMT_D16_LOCKABLE, D3DMULTISAMPLE_NONE, 0, FALSE, &g_z, 0);
+        if (FAILED(hr)) { lg("D16_LOCKABLE indisponível (%08x), usando D16", hr);
+            IDirect3DDevice9_CreateDepthStencilSurface(g_dev, W, H, D3DFMT_D16, D3DMULTISAMPLE_NONE, 0, FALSE, &g_z, 0); }
+        IDirect3DDevice9_SetDepthStencilSurface(g_dev, g_z);
+    }
+    if (ini_hold && g_upps && SUCCEEDED(IDirect3DDevice9_CreateStateBlock(g_dev, D3DSBT_ALL, &g_sb)) &&
+        SUCCEEDED(IDirect3DDevice9_CreateTexture(g_dev, 640, 480, 1, D3DUSAGE_DYNAMIC, D3DFMT_X8R8G8B8, D3DPOOL_DEFAULT, &g_holdtex, 0))) {
+        D3DLOCKED_RECT lr; int y;
+        if (SUCCEEDED(IDirect3DTexture9_LockRect(g_holdtex, 0, &lr, 0, D3DLOCK_DISCARD))) { for (y = 0; y < 480; y++) memset((u8 *)lr.pBits + y * lr.Pitch, 0, 640 * 4); IDirect3DTexture9_UnlockRect(g_holdtex, 0); }
+        if (g_casps && FAILED(IDirect3DDevice9_CreateTexture(g_dev, W, H, 1, D3DUSAGE_RENDERTARGET, D3DFMT_X8R8G8B8, D3DPOOL_DEFAULT, &g_rttex, 0))) g_rttex = 0;
+    } else if (ini_hold) {
+        if (g_sb) { IDirect3DStateBlock9_Release(g_sb); g_sb = 0; }
+        if (FAILED(IDirect3DDevice9_CreateOffscreenPlainSurface(g_dev, 640, 480, D3DFMT_X8R8G8B8, D3DPOOL_DEFAULT, &g_hold, 0))) lg("hold buffer falhou");
+        else IDirect3DDevice9_ColorFill(g_dev, g_hold, 0, 0);
+    }
+    if (g_hudtex && FAILED(IDirect3DDevice9_CreateStateBlock(g_dev, D3DSBT_ALL, &g_hudsb))) g_hudsb = 0;
+    initial_states();
+    IDirect3DDevice9_Clear(g_dev, 0, 0, D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER, 0, 1.0f, 0);
+    if (g_framelocked && !g_hudmode) lock_rows(g_bb, H);   /* o jogo estava com a tela travada: devolve ponteiros válidos */
+}
+static int device_reset(void) {
+    HRESULT hr;
+    release_default_res();
+    hr = IDirect3DDevice9_Reset(g_dev, &g_pp);
+    if (FAILED(hr)) { lg("Reset falhou: %08x", hr); return 0; }
+    create_default_res();
+    lg("dispositivo restaurado (Reset ok)");
+    return 1;
+}
+/* chamado no começo de cada quadro/lock enquanto o dispositivo estiver perdido */
+static int try_restore(void) {
+    HRESULT hr;
+    if (!g_lost || !g_dev) return !g_lost;
+    hr = IDirect3DDevice9_TestCooperativeLevel(g_dev);
+    if (hr == D3DERR_DEVICELOST) return 0;                  /* ainda perdido: espera */
+    if (hr == D3DERR_DEVICENOTRESET && !device_reset()) return 0;
+    g_lost = 0; return 1;
+}
+static void set_lost(const char *onde) { if (!g_lost) { g_lost = 1; lg("dispositivo perdido (%s)", onde); } }
 static void release_device(void) {
+    if (g_hudtex) { IDirect3DTexture9_Release(g_hudtex); g_hudtex = 0; }
     int i;
     tex_release_all();
     for (i = 0; i < 8; i++) { xfree(g_masterz[i]); g_masterz[i] = 0; }
-    if (g_hold) { IDirect3DSurface9_Release(g_hold); g_hold = 0; }
-    if (g_holdtex) { IDirect3DTexture9_Release(g_holdtex); g_holdtex = 0; }
-    if (g_sb) { IDirect3DStateBlock9_Release(g_sb); g_sb = 0; }
+    release_default_res();
     if (g_upps) { IDirect3DPixelShader9_Release(g_upps); g_upps = 0; }
     if (g_casps) { IDirect3DPixelShader9_Release(g_casps); g_casps = 0; }
-    if (g_rttex) { IDirect3DTexture9_Release(g_rttex); g_rttex = 0; }
-    if (g_z) { IDirect3DSurface9_Release(g_z); g_z = 0; }
-    if (g_bb) { IDirect3DSurface9_Release(g_bb); g_bb = 0; }
     if (g_dev) { IDirect3DDevice9_Release(g_dev); g_dev = 0; }
-    g_inscene = g_framelocked = 0;
+    g_inscene = g_framelocked = g_lost = 0;
 }
 static void initial_states(void) {
     int i;
     for (i = 0; i < 256; i++) g_rsid[i] = g_rsval[i] = 0;
-    g_flags_prev = 0xffffffff; g_bilinear_prev = g_additive_prev = g_mipfilt_prev = g_zfar_prev = -1;
+    g_flags_prev = 0; g_forceflags = 1; g_bilinear_prev = g_additive_prev = g_mipfilt_prev = g_zfar_prev = -1;
     IDirect3DDevice9_SetFVF(g_dev, D3DFVF_XYZRHW | D3DFVF_DIFFUSE | D3DFVF_SPECULAR | D3DFVF_TEX1);
     IDirect3DDevice9_SetRenderState(g_dev, D3DRS_LIGHTING, FALSE);
     IDirect3DDevice9_SetRenderState(g_dev, D3DRS_CLIPPING, TRUE);
@@ -613,6 +789,11 @@ int API APIDLLsetVideoMode(int *rowtable) {
     ini_aniso = GetPrivateProfileIntA("Graphics", "d3d9Aniso", 16, ini);
     ini_vsync = GetPrivateProfileIntA("Graphics", "d3d9VSync", 1, ini);
     ini_sharpen = GetPrivateProfileIntA("Graphics", "d3d9Sharpen", 50, ini);
+    ini_debugreset = GetPrivateProfileIntA("Graphics", "d3d9DebugReset", 0, ini);
+    dbg_nozrestore = GetPrivateProfileIntA("Graphics", "d3d9DebugNoZRestore", 0, ini);
+    dbg_nolockframe = GetPrivateProfileIntA("Graphics", "d3d9DebugNoLockFrame", 0, ini);
+    ini_hudoverlay = GetPrivateProfileIntA("Graphics", "d3d9HudOverlay", 1, ini);
+    ini_zgpu = GetPrivateProfileIntA("Graphics", "d3d9ZGpu", 1, ini);
     release_device();
     xfree(g_rows_saved);
     g_rows = rowtable; g_rows_saved = xalloc(H * 4);
@@ -628,28 +809,24 @@ int API APIDLLsetVideoMode(int *rowtable) {
     if (FAILED(hr)) hr = IDirect3D9_CreateDevice(g_d3d, g_card, D3DDEVTYPE_HAL, g_hwnd,
         D3DCREATE_SOFTWARE_VERTEXPROCESSING | D3DCREATE_FPU_PRESERVE, &pp, &g_dev);
     if (FAILED(hr)) { lg("CreateDevice %dx%d falhou: %08x", W, H, hr); return 0; }
-    IDirect3DDevice9_GetBackBuffer(g_dev, 0, 0, D3DBACKBUFFER_TYPE_MONO, &g_bb);
-    hr = IDirect3DDevice9_CreateDepthStencilSurface(g_dev, W, H, D3DFMT_D16_LOCKABLE, D3DMULTISAMPLE_NONE, 0, FALSE, &g_z, 0);
-    if (FAILED(hr)) { lg("D16_LOCKABLE indisponível (%08x), usando D16", hr);
-        IDirect3DDevice9_CreateDepthStencilSurface(g_dev, W, H, D3DFMT_D16, D3DMULTISAMPLE_NONE, 0, FALSE, &g_z, 0); }
-    IDirect3DDevice9_SetDepthStencilSurface(g_dev, g_z);
+    g_pp = pp; g_lost = 0;
+    xfree(g_dummy); g_dummy = xalloc(W * H * 4 + 64);
+    xfree(g_hud); g_hud = 0;
+    if (ini_hudoverlay && SUCCEEDED(IDirect3DDevice9_CreateTexture(g_dev, W, H, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &g_hudtex, 0))) {
+        g_hud = xalloc(W * H * 4); for (i = 0; i < W * H; i++) g_hud[i] = HUDKEY;
+    } else g_hudtex = 0;
     for (i = 0; i < ini_masterZ; i++) g_masterz[i] = xalloc(W * H * 2);
     {   D3DCAPS9 caps; g_maxaniso = 1;
         if (ini_aniso > 1 && SUCCEEDED(IDirect3DDevice9_GetDeviceCaps(g_dev, &caps)) && (caps.TextureFilterCaps & D3DPTFILTERCAPS_MINFANISOTROPIC))
             g_maxaniso = ini_aniso < (int)caps.MaxAnisotropy ? ini_aniso : (int)caps.MaxAnisotropy;
     }
     if (ini_hold && ini_upscale) init_upscaler();
-    if (ini_hold && !g_holdtex) {
-        if (FAILED(IDirect3DDevice9_CreateOffscreenPlainSurface(g_dev, 640, 480, D3DFMT_X8R8G8B8, D3DPOOL_DEFAULT, &g_hold, 0)))
-            lg("hold buffer falhou");
-        else IDirect3DDevice9_ColorFill(g_dev, g_hold, 0, 0);
-    }
-    initial_states();
-    IDirect3DDevice9_Clear(g_dev, 0, 0, D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER, 0, 1.0f, 0);
+    create_default_res();
+    if (g_holdtex) lg("fundos: upscaling bicúbico (Catmull-Rom)%s ativo", g_rttex ? " + nitidez CAS" : "");
     SetCursorPos(W - 1, H - 1);
     while (ShowCursor(FALSE) >= 0) ;
     for (i = 0; i < 3; i++) { APIDLLclear(); APIDLLtoggle(); }
-    lg("setVideoMode %dx%dx%d ok (hold=%d masterZ=%d aniso=%d vsync=%d upscale=%d)", W, H, BPP, ini_hold, ini_masterZ, g_maxaniso, ini_vsync, g_holdtex != 0);
+    lg("setVideoMode %dx%dx%d ok (hold=%d masterZ=%d aniso=%d vsync=%d upscale=%d zgpu=%d hud=%d)", W, H, BPP, ini_hold, ini_masterZ, g_maxaniso, ini_vsync, g_holdtex != 0, g_zgpu, g_hudtex != 0);
     return 1;
 }
 int API APIDLLsetVideoMode2(int w, int h, int bpp, int *rowtable) { lg("setVideoMode2(%d,%d,%d,%08x)", w, h, bpp, (u32)rowtable); W = w; H = h; BPP = bpp; return APIDLLsetVideoMode(rowtable); }

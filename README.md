@@ -76,7 +76,7 @@ Se algo der errado no 3D, o `tridx9.dll` grava um log em `tridx9.log` na pasta d
 
 - Se o jogo estiver em `C:\Program Files`, o Windows pedirá permissão de administrador (UAC). Isso é necessário para gravar na pasta.
 - Executáveis pequenos e desconhecidos às vezes geram alerta de antivírus/SmartScreen. O código-fonte completo está em [`src/`](src) e você pode compilar o seu próprio (veja abaixo).
-- **O `tridx9.dll` foi testado no Linux (Wine), ainda não num Windows real.** Evite alt-tab durante o jogo: a recuperação de "dispositivo perdido" do Direct3D 9 ainda não está implementada. Para rodar em janela, adicione `d3d9Windowed=1` na seção `[Graphics]` de `system\render.ini`.
+- **O `tridx9.dll` foi testado no Linux (Wine), ainda não num Windows real.** Alt-tab e bloqueio de tela são tratados (recuperação de "dispositivo perdido" do Direct3D 9), mas esse caminho só foi exercitado num teste forçado: relatos do Windows são bem-vindos. Para rodar em janela, adicione `d3d9Windowed=1` na seção `[Graphics]` de `system\render.ini`.
 
 ### Instalação no Linux
 
@@ -140,9 +140,9 @@ Projeto de fã, sem relação com a Terminal Reality, a Gathering of Developers 
 7. **New Direct3D 9 renderer (`tridx9.dll`)** written from scratch to replace the original DirectX 7 one, removing its 1024-line limit: the game runs at up to **1920×1200** (the cap comes from the game executable's own 1200-row tables).
 8. Better image out of the box: the 640×480 pre-rendered backgrounds are upscaled with bicubic + adaptive sharpening (AMD CAS style), plus 16x anisotropic filtering and vsync. Optional `d3d9Sharpen`/`d3d9Upscale`/`d3d9Aniso`/`d3d9VSync` keys in `system\render.ini`.
 
-Running a newer `NocturneFix.exe` over an older install upgrades it automatically.
+Running a newer `NocturneFix.exe` over an older install upgrades it automatically. The renderer also recovers from Direct3D 9 device loss (alt-tab) and keeps CPU usage on par with the original renderer.
 
-**Usage:** download `NocturneFix.exe` from [Releases](../../releases/latest), put it in the game folder and run it (Linux: `wine NocturneFix.exe` using the game's prefix). The original executable is kept as `nocturne.exe.orig`; the patcher installs `tridx9.dll` and sets the resolution from your screen. On Wine it also sets `csmt=0` and the `wayland,x11` graphics driver. `tridx9.dll` has been tested on Linux/Wine only so far; avoid alt-tab on Windows (device-loss recovery isn't implemented yet).
+**Usage:** download `NocturneFix.exe` from [Releases](../../releases/latest), put it in the game folder and run it (Linux: `wine NocturneFix.exe` using the game's prefix). The original executable is kept as `nocturne.exe.orig`; the patcher installs `tridx9.dll` and sets the resolution from your screen. On Wine it also sets `csmt=0` and the `wayland,x11` graphics driver. `tridx9.dll` has been tested on Linux/Wine only so far; device-loss recovery (alt-tab) is implemented but has only been exercised with a forced-reset test, so Windows reports are welcome.
 
 **Build:** `cd src && ./build.sh` (clang + lld + llvm + Wine headers, no MinGW needed).
 

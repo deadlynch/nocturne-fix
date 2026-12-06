@@ -11,3 +11,4 @@ WriteFile@20
 GetPrivateProfileIntA@16
 LoadLibraryA@4
 GetProcAddress@8
+GetTickCount@0
