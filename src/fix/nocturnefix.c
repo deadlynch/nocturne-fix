@@ -328,7 +328,7 @@ static void pods_todos(const char *dir, char jogo, int silencioso) {
     gx_rvtab = (const char *)rt; gx_rvn = rt ? rn : 0; gx_jogo = jogo;
     scpy(pat, dir); scat(pat, "*.pod");
     if ((fh = FindFirstFileA(pat, &fd)) == INVALID_HANDLE) { if (!silencioso) p("[!]  Nenhum .POD na pasta do jogo: som mantido.\r\n"); return; }
-    if (!rest) p("[..] Sons de armas (impacto, estalo, cauda) e reverb por cenário...\r\n");
+    if (!rest) p("[..] Sons de armas e efeitos (impacto, corpo, cauda) e reverb por cenário...\r\n");
     do {
         int r, fa, ca;
         if (fd.attr & 0x10) continue;
@@ -346,7 +346,7 @@ static void pods_todos(const char *dir, char jogo, int silencioso) {
     if (abertos) p("[!]  Alguns .POD estão em uso (jogo aberto?): feche o jogo e rode de novo.\r\n");
     if (erros) p("[!]  Erro de leitura/escrita em algum .POD: esses arquivos ficaram como estavam.\r\n");
     if (rest) { p("[ok] Sons de armas e reverb originais restaurados.\r\n"); return; }
-    utoa((unsigned)armas, num); p("[ok] Sons de armas remasterizados: "); p(num);
+    utoa((unsigned)armas, num); p("[ok] Sons remasterizados (armas e efeitos): "); p(num);
     if (falhas) { utoa((unsigned)falhas, num); p(" ("); p(num); p(" ignorados)"); }
     utoa((unsigned)cams, num); p(". Reverb: "); p(num); p(" câmeras em ");
     utoa((unsigned)cens, num); p(num); p(" cenários. Para voltar: NocturneFix --som-original\r\n");

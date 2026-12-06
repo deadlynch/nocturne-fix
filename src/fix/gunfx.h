@@ -263,7 +263,7 @@ static double *gx_convolve(const double *x, int n) {
 }
 
 /* ---------- categorias ---------- */
-enum { GX_ARMA = 1, GX_LEVE, GX_LOOP, GX_CORPO, GX_MEC, GX_ESTRONDO };
+enum { GX_ARMA = 1, GX_LEVE, GX_LOOP, GX_CORPO, GX_MEC, GX_ESTRONDO, GX_IMPACTO, GX_CRIATURA, GX_PASSO };
 static const struct { const char *nome; int cat; } GX_SONS[] = {
     /* armas do jogador e explosões: corpo + impacto grave + cauda */
     {"45.WAV", GX_ARMA}, {"SHOTGUN.WAV", GX_ARMA}, {"SHOTGUN-X3.WAV", GX_ARMA}, {"ELEPHANTGUN.WAV", GX_ARMA},
@@ -285,6 +285,34 @@ static const struct { const char *nome; int cat; } GX_SONS[] = {
     {"45-DRY-0.WAV", GX_MEC}, {"SHOTGUN-COCK.WAV", GX_MEC}, {"SHOTGUN-NOAMMO.WAV", GX_MEC}, {"WP_NOAMMO.WAV", GX_MEC},
     {"RIFLEBUTT01.WAV", GX_MEC},
 };
+/* efeitos em geral, pelo nome (sem extensão, maiúsculo): impactos, criaturas e passos; falas, música e loops ficam fora */
+static int gx_tem(const char *s, const char *k) {
+    const char *a, *c;
+    for (; *s; s++) { for (a = k, c = s; *a && *c == *a; a++, c++) {} if (!*a) return 1; }
+    return 0;
+}
+static int gx_cat_efeito(const char *b) {
+    static char u[64]; int i, n, d0;
+    static const char *const EXC[] = { "LOOP", "AMB-CUE", "MUSIC", "TAUNT", "CHILD", "LAUGH", 0 };
+    static const char *const IMP[] = { "DOOR", "SLAM", "BUST", "CRASH", "BREAK", "SMASH", "SHATTER", "BUMP", "PUNCH", "KICK", "THUD",
+        "STOMP", "EXPLO", "BOOM", "THUNDER", "CAVE-IN", "CRUSHER", "BRICK", "AXE-MEAT", "AXE-WOOD", "CHEST-OPEN", "COFFIN", "GATE",
+        "GLASS", "-FALL", "FALL-", "LEVER", "CRYPTTRAP", "BENDBARS", "IMPACT", "BODY", 0 };
+    static const char *const CRI[] = { "ATTACK", "-DIE", "_DIE", "HURT", "ROAR", "GROWL", "HOWL", "SNARL", "ALERT", "SCREAM", "DAMAGE",
+        "GROAN", "-BITE", 0 };
+    for (n = 0; b[n] && b[n] != '.' && n < 63; n++) u[n] = (char)(b[n] >= 'a' && b[n] <= 'z' ? b[n] - 32 : b[n]);
+    u[n] = 0;
+    if (n < 2 || (u[0] == 'C' && u[1] == 'U' && u[2] == 'E')) return 0;
+    if (u[0] == 'A' && u[1] >= '0' && u[1] <= '9' && u[2] == 'S') return 0;                    /* falas A2S2_... */
+    if (u[0] == 'A' && u[1] == 'R' && u[2] >= '0' && u[2] <= '9') return 0;
+    if (n > 2 && ((u[n - 2] == 'E' && u[n - 1] == 'Q') || (n > 3 && u[n - 3] == 'R' && u[n - 2] == 'E' && u[n - 1] == 'V'))) return 0;
+    for (i = 0; EXC[i]; i++) if (gx_tem(u, EXC[i])) return 0;
+    if (gx_tem(u, "STEP") || gx_tem(u, "FOOT")) return GX_PASSO;
+    for (i = 0; IMP[i]; i++) if (gx_tem(u, IMP[i])) return GX_IMPACTO;
+    for (i = 0; i + 3 <= n; i++)   /* ...HIT01, GH-HITS, -HIT */
+        if (u[i] == 'H' && u[i + 1] == 'I' && u[i + 2] == 'T') { d0 = u[i + 3]; if ((d0 >= '0' && d0 <= '9') || d0 == 'S' || (i && u[i - 1] == '-')) return GX_IMPACTO; }
+    for (i = 0; CRI[i]; i++) if (gx_tem(u, CRI[i])) return GX_CRIATURA;
+    return 0;
+}
 static int gx_cat(const char *full) {
     const char *b = full, *q; unsigned i;
     for (q = full; *q; q++) if (*q == '\\' || *q == '/') b = q + 1;
@@ -293,7 +321,9 @@ static int gx_cat(const char *full) {
         while (*a && (*c == *a || (*c >= 'a' && *c <= 'z' && *c - 32 == *a))) { a++; c++; }
         if (!*a && !*c) return GX_SONS[i].cat;
     }
-    return 0;
+    for (q = b; *q && *q != '.'; q++);
+    if (!(q[0] == '.' && (q[1] | 32) == 'w' && (q[2] | 32) == 'a' && (q[3] | 32) == 'v' && !q[4])) return 0;   /* só .WAV (não os .SFX) */
+    return gx_cat_efeito(b);
 }
 
 static void gx_corpo(double *x, int n, double exc) {
@@ -366,7 +396,27 @@ static u8 *gx_process(const u8 *w, u32 wn, int cat, u32 *outn) {
     y = gx_resample(x, L, (int)sr, &m);
     gfx_free(x);
     if (!y) return 0;
-    if (cat == GX_MEC) {
+    if (cat >= GX_IMPACTO) {   /* efeitos: corpo/peso sem realce de agudos nem cauda (o reverb por cenário dá o espaço) */
+        gx_bq f;
+        bq_hp(&f, cat == GX_IMPACTO ? 25 : 30, 0.70710678); bq_buf(&f, y, m);
+        if (cat == GX_IMPACTO) {
+            bq_lshelf(&f, 90, 0.8, 5); bq_buf(&f, y, m);
+            bq_peak(&f, 250, 1.0, -2); bq_buf(&f, y, m);
+            bq_peak(&f, 3500, 1.0, 1.5); bq_buf(&f, y, m);
+            gx_comp(y, m, 0.25, 2.5, 5, 100, 1);
+        } else if (cat == GX_CRIATURA) {
+            bq_lshelf(&f, 120, 0.8, 3); bq_buf(&f, y, m);
+            bq_peak(&f, 300, 1.0, -1.5); bq_buf(&f, y, m);
+            bq_peak(&f, 2500, 1.0, 2); bq_buf(&f, y, m);
+            gx_comp(y, m, 0.25, 2, 5, 120, 1);
+        } else {
+            bq_lshelf(&f, 100, 0.8, 3); bq_buf(&f, y, m);
+            bq_peak(&f, 300, 1.0, -1); bq_buf(&f, y, m);
+        }
+        a = 0; b = m;
+        g = ro / (gx_rms(y, m) + 1e-12) * gx_db(cat == GX_PASSO ? 0.5 : 1); for (k = 0; k < m; k++) y[k] *= g;
+        gx_limit(y, m, 0.966, 14, 60);
+    } else if (cat == GX_MEC) {
         gx_bq f;
         bq_hp(&f, 40, 0.70710678); bq_buf(&f, y, m);
         bq_peak(&f, 3500, 1.0, 2); bq_buf(&f, y, m);
