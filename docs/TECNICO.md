@@ -64,3 +64,9 @@ O jogo carrega o renderizador pelo nome em `rendererDLLPath` e conversa com ele 
 - **Handshake:** o exe confere a struct devolvida por `APIDLLInformation` (`0x531e80`): `+0x200 = 0x0100`, `+0x204 = 1`, `+0x208` com bit 0 e `+0x20c = 0x10`. Sem isso ele descarta o DLL e cai no renderizador por software em 640×480.
 - O device é criado com `D3DCREATE_FPU_PRESERVE`. Sem isso o D3D9 reduz a precisão da FPU e quebra a matemática em `double` do jogo, inclusive o timer.
 - Partículas e linhas (`addParticle`, `add3dLine` e os `flush`) já eram vazias no original.
+
+## 7. "Skip cinematic" que congela (v1.2)
+
+- A opção 5 do menu de pausa chama `0x503ee0`, que tenta saltar o script até o ponto de pulo da cinemática. Se não existe ponto de pulo (`script[0x114] < 0`), ela retorna 0, e `0x49e0cc` grava `game+0xcc = 1`.
+- Com `game+0xcc` ligado, o jogo entra num "avanço rápido sem render": `0x49c930` simula com dt fixo de 0,25 s e espera um tick (`0x403f50`) a cada passo, mas **não chama `0x49a5c0`**, que atualiza as animações. Cinemáticas que esperam um personagem chegar a algum ponto nunca terminam (`game+0x228` fica ligado), e a tela fica congelada para sempre. É um bug do jogo original.
+- **Correção:** em `0x49e0cc`, `test eax,eax; sete al` vira `xor eax,eax` + `nop`s, então `game+0xcc` nunca é ligado. Com ponto de pulo, nada muda; sem ele, o "Skip cinematic" só fecha o menu e a cena continua.

@@ -4,6 +4,7 @@
 #  3) sem vídeo de abertura (opening.avi): call playVideo em 0x4c8372 -> NOPs
 #  4) limitador de 60 FPS em 0x552780 (present) + Sleep(1) na espera ativa de 0x403f50 (cave em 0x573aa0; AUTO vira RWX)
 #  5) menu de opções: texto 'Resolution : WxH' real e botão percorrendo 640x480..1920x1200 (>1024 linhas só com tridx9.dll)
+#  6) 'Skip cinematic' sem ponto de pulo não entra mais no avanço rápido sem render (travava para sempre)
 #  2) timer QPC: retorna ticks absolutos desde o início (o original somava deltas truncados por chamada,
 #     e com polling rápido o relógio do jogo quase parava -> loadings/transições/fades lentíssimos)
 import sys,struct,hashlib
@@ -51,4 +52,6 @@ fmt=b'Resolution : %dx%d\x00'
 d[doff(0x587550):doff(0x587550)+len(fmt)]=fmt
 strs=b'user32.dll\x00EnumDisplaySettingsA\x00'
 d[doff(0x587563):doff(0x587563)+len(strs)]=strs
+# 6) pulo de cinemática: nunca liga game+0xcc (modo de avanço rápido quebrado)
+put(0x49e0cc,'85c00f94c0','31c0909090')
 open(dst,'wb').write(d); print('ok',hashlib.sha256(d).hexdigest())
