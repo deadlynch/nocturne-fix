@@ -21,7 +21,7 @@
  *
  * Blair Witch Vol. I, II e III (mesmo motor): exes corrigidos por deltas próprios (recurso 102, tools/mk_bwdelta.py:
  * 8 bits, timer, 60 FPS, menu de resolução até 1920x1200, fechar a janela encerra o jogo, crash de som em falas
- * repetidas) + tridx9 variante BW
+ * repetidas, ouvinte 3D no herói) + tridx9 variante BW
  * instalado como tridx7.dll (o jogo regrava rendererDLLPath ao sair das opções) + ini do volume.
  *
  * Nos quatro jogos: sons de armas remasterizados (gunfx.h) a partir dos WAVs do próprio .POD, anexados no fim
@@ -441,7 +441,7 @@ static void bw_fix(const char *path, const u8 *b, u32 n, int k, int st, const u8
         if (!undelta(b, n, e + 104, dn, nw, nn) || (sha256(nw, nn, dig), !meq(dig, e + 64, 32))) { p("[x] Erro interno no patch.\r\n"); pause_exit(1); }
         if (!exists(bak) && !write_all(bak, b, n)) fail_write();   /* b é sempre o original aqui */
         if (!write_all(path, nw, nn)) fail_write();
-        p("[ok] Correções aplicadas (8 bits, timer/loadings, 60 FPS, menu até 1920x1200, fechar a janela, crash de som). Backup: "); pa(bak); p("\r\n");
+        p("[ok] Correções aplicadas (8 bits, timer/loadings, 60 FPS, menu até 1920x1200, fechar a janela, crash de som, som 3D no personagem). Backup: "); pa(bak); p("\r\n");
     }
     /* renderizador: tridx9 (variante BW) no lugar do tridx7.dll; original guardado como tridx7.dll.orig */
     scpy(dll, dir); scat(dll, "tridx7.dll"); scpy(dllo, dll); scat(dllo, ".orig");

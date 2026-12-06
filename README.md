@@ -8,7 +8,7 @@ Um único executável (`NocturneFix.exe`, ~3 MB) que **atualiza o jogo para a v1
 
 ## Novidades
 
-- **1.8** — **som 3D centrado no personagem** (Nocturne): o jogo punha o "ouvido" na câmera fixa, então sons ao lado do Stranger soavam longe e pulavam a cada troca de câmera; agora o ouvinte fica no herói, com a orientação da câmera (esquerda/direita seguem a tela). Também: Blair Witch III: o bacamarte e a pistola de pederneira não deixam mais um "chiado" depois do disparo. Nocturne: **Alt+F4 / fechar a janela** não faz mais o jogo falhar ao sair.
+- **1.8** — **som 3D centrado no personagem** (Nocturne e Blair Witch I–III): o jogo punha o "ouvido" na câmera fixa, então sons ao lado do Stranger soavam longe e pulavam a cada troca de câmera; agora o ouvinte fica no herói, com a orientação da câmera (esquerda/direita seguem a tela). Também: Blair Witch III: o bacamarte e a pistola de pederneira não deixam mais um "chiado" depois do disparo. Nocturne: **Alt+F4 / fechar a janela** não faz mais o jogo falhar ao sair.
 - **1.7.1** — (não publicada; incluída na 1.8) Blair Witch III: o bacamarte e a pistola de pederneira não deixam mais um "chiado" depois do disparo (gravações já brilhantes recebem realce leve). Nocturne: **Alt+F4 / fechar a janela** não faz mais o jogo falhar ao sair.
 - **1.7** — **som renovado** nos quatro jogos: **sons de armas remasterizados** (impacto grave, estalo mais nítido, cauda de ambiente), processados na hora a partir dos sons do seu próprio jogo, e **áudio moderno com DSOAL + OpenAL Soft** (DirectSound3D/EAX, 48 kHz, som 3D para fone com `--fone`). Veja [Som](#sons-de-armas). `NocturneFix --som-original` volta tudo ao original.
 - **1.6.3** — corrige um bug do próprio fix: depois de **~30 minutos de jogo** o relógio do jogo parava e o jogo "congelava" (por exemplo, ao fechar o menu de pausa). Atualize se você usa qualquer versão anterior com a correção de carregamentos.
@@ -138,6 +138,7 @@ O mesmo `NocturneFix.exe` reconhece os executáveis dos três volumes (pelo SHA-
 | Menu de resolução até 1280×960 | texto com a resolução real e opções de 640×480 a 1920×1200 (filtradas pelo desktop) |
 | Fechar a janela (Alt+F4/X) deixava o jogo rodando invisível | fechar a janela encerra o jogo |
 | Crash ("ABNORMAL TERMINATION") ao repetir uma fala antes de ela acabar (ex.: clicar várias vezes na banheira com o Doc Holliday, Vol. I) | bug original do som corrigido: o jogo só libera o canal que terminou |
+| Som 3D "ouvido" pela câmera fixa (sons perto do personagem soavam longe e pulavam a cada corte) | o ouvinte 3D fica no personagem, com a orientação da câmera |
 | Tiros abafados e sem peso | [sons de armas remasterizados](#sons-de-armas) (`SOUND.POD` nos Vol. I e III, `HH_SOUNDS.POD` no Vol. II) |
 
 Uso: copie o `NocturneFix.exe` para a pasta do volume (onde está o `nocturne.exe`, o `blairwitch2.exe` ou o `bw3.exe`) e rode, como no Nocturne. Os exes suportados são os do **LGU Repack by Bladez1992 (Volumes I thru III)**, versão inglesa (Vol. I `c30b8ba3…`, Vol. II `2b7d2c49…`, Vol. III `a4f181f2…`; hashes completos em [Requisitos](#requisitos)).
@@ -220,7 +221,7 @@ Projeto de fã, sem relação com a Terminal Reality, a Gathering of Developers 
 5. Options menu now lists 640×480 up to 1920×1200 (filtered by your desktop size).
 6. "Skip cinematic" no longer freezes the game forever on cutscenes that have no skip point (an original bug: the fallback fast-forward stopped updating animations, so the cutscene never ended).
 6b. Closing the window (Alt+F4/X) no longer crashes the game on exit (it drew one more frame after the window was destroyed); it now quits right away.
-6c. 3D audio is now heard from the **character** instead of the fixed camera (listener moved to the hero, keeping the camera orientation so left/right still match the screen): sounds next to the Stranger no longer sound far away or jump around on every camera cut.
+6c. 3D audio (Nocturne and Blair Witch I–III) is now heard from the **character** instead of the fixed camera (listener moved to the hero, keeping the camera orientation so left/right still match the screen): sounds next to the Stranger no longer sound far away or jump around on every camera cut.
 7. **New Direct3D 9 renderer (`tridx9.dll`)** written from scratch to replace the original DirectX 7 one, removing its 1024-line limit: the game runs at up to **1920×1200** (the cap comes from the game executable's own 1200-row tables).
 8. Better image out of the box: the 640×480 pre-rendered backgrounds are upscaled with bicubic + adaptive sharpening (AMD CAS style), plus 16x anisotropic filtering and vsync. The artifact rows/columns at the edges of the original backgrounds (thin light stripes on the right/top when upscaled) are hidden (`d3d9TrimEdges=0` turns it off). Optional `d3d9Sharpen`/`d3d9Upscale`/`d3d9Aniso`/`d3d9VSync` keys in `system\render.ini`.
 

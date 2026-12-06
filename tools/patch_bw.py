@@ -115,11 +115,34 @@ def patch(d):
     va = lambda o: o - 0x400 + 0x401000
     d[i + 9:i + 14] = b'\xe9' + struct.pack('<i', va(skip) - (va(i + 9) + 5))   # no lugar do push/erro fatal
     d[mis + 6] = 0xeb                                                         # jz -> jmp
+    # 9) som 3D: o ouvinte ficava na câmera fixa; agora no herói local (orientação continua a da câmera).
+    #    No CSound::updateListener a posição vem de 'mov esi,câmera; movsd x3': troca o mov por uma chamada que devolve
+    #    em esi a posição do herói (+0x20) ou, sem herói, a da câmera.
+    import re
+    va = lambda o: o - 0x400 + 0x401000
+    cp = [x for x in re.finditer(rb'\xb9\x0a\x00\x00\x00\x8d\x7c\x24.\xbe(....)\xf3\xa5', bytes(d), re.S)]
+    sit = [x for x in re.finditer(rb'\x8d\xbc\x24(....)\xbe(....)\xa5\xa5\xa5\x8d\xbc\x24', bytes(d), re.S)
+           if any(0x80 <= c.start() - x.start() <= 0x120 for c in cp)]
+    assert len(sit) == 1, 'ouvinte'
+    site = va(sit[0].start() + 7); cam = struct.unpack('<I', sit[0].group(2))[0]
+    hs = d.find(b'Hero : %4.2f'); hva = next(ib + va_ + hs - ra for vs, va_, rs, ra in
+               [struct.unpack_from('<IIII', d, so + 40 * k + 8) for k in range(n)] if ra <= hs < ra + rs)
+    hp = d.find(b'\x68' + struct.pack('<I', hva)); hr = [x for x in re.finditer(rb'\xa1(....)\x8b\x04\x85(....)', bytes(d[hp - 0xc0:hp]), re.S)]
+    assert len(hr) == 1, 'herói'
+    idx, lst = struct.unpack('<I', hr[0].group(1))[0], struct.unpack('<I', hr[0].group(2))[0]
+    OUV = SEC + ((len(cave) + 15) & ~15)
+    ouv = (b'\xa1' + struct.pack('<I', idx) + b'\x83\xf8\x0f\x77\x0f'          # mov eax,[idx]; cmp eax,15; ja cam
+           + b'\x8b\x04\x85' + struct.pack('<I', lst) + b'\x85\xc0\x74\x04'      # mov eax,[eax*4+lista]; test; jz cam
+           + b'\x8d\x70\x20\xc3'                                              # lea esi,[eax+20h]; ret
+           + b'\xbe' + struct.pack('<I', cam) + b'\xc3')                        # cam: mov esi,câmera; ret
+    cave += bytes(OUV - SEC - len(cave)) + ouv
+    put(site, 'be' + struct.pack('<I', cam).hex(), 'e8' + rel(site, OUV))
     # seção nova
     raw = bytes(cave) + bytes((-len(cave)) % 0x200)
     sec = b'.nfix\0\0\0' + struct.pack('<IIIIIIHHI', 0x1000, img, len(raw), RAW, 0, 0, 0, 0, 0xE0000020)
     d[so + 40 * n:so + 40 * n + 40] = sec
     struct.pack_into('<H', d, pe + 6, n + 1); struct.pack_into('<I', d, opt + 56, img + 0x1000)
+    assert len(cave) <= 0x1000
     struct.pack_into('<I', d, opt + 64, 0)            # checksum (não verificado para exe)
     return v['nome'], bytes(d + raw)
 
