@@ -87,6 +87,8 @@ def patch(d):
     a, start = v['TINIT']
     put(a, '68' + struct.pack('<I', start + 8).hex(), '68' + struct.pack('<I', start).hex())
     put(v['TMOVS'], 'a5a5', '9090'); put(v['TADD'], '01c6', '89c6')
+    # sem estouro após ~30 min: FISTP qword em área livre da pilha e usa os 32 bits baixos (antes o relógio parava)
+    put(v['TADD'] - 8, 'db5c24208b442420', 'df7c24108b442410')
     # 5) menu de opções: rótulo da API (o tridx9 é instalado como tridx7.dll; o jogo mapeia API <-> nome da DLL)
     i = d.find(b'3D API : DirectX 7\x00')
     if i >= 0: d[i + 17] = ord('9')

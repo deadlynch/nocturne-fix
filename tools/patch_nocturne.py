@@ -39,6 +39,9 @@ def patch(d):
     # 2) timer absoluto
     put(v['TINIT'],'68'+struct.pack('<I',v['TSTART']+8).hex(),'68'+struct.pack('<I',v['TSTART']).hex())
     put(v['TMOVS'],'a5a5','9090'); put(v['TADD'],'01c6','89c6')
+    # tempo absoluto estoura 32 bits após ~30 min e o FISTP dword congela em 0x80000000 (relógio parado -> esperas
+    # infinitas, ex. ao fechar o menu de pausa): converte para 64 bits e usa os 32 baixos (dá a volta como o original)
+    put(v['TADD']-8,'db5c24288b442428','df7c24188b442418')
     # 3) sem vídeo de abertura
     put(v['VIDEO'][0],v['VIDEO'][1],'90'*5)
     # 4) limitador de FPS / menos CPU
