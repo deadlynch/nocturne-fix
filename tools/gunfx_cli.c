@@ -30,7 +30,7 @@ static void gfx_delete(const char *p) { unlink(p); }
 int main(int c, char **v) {
     clock_t t0 = clock();
     if (c == 5 && !strcmp(v[1], "wav")) {
-        u32 n, on; u8 *w = gfx_readfile(v[3], &n), *o;
+        u32 n, on; u8 *w = gfx_readfile(v[3], &n), *o; gx_isloop = getenv("LOOP") != 0;
         if (!w || !(o = gx_process(w, n, atoi(v[2]), &on))) { fprintf(stderr, "falhou\n"); return 1; }
         gfx_writefile(v[4], o, on);
     } else if (c == 3 && (!strcmp(v[1], "pod") || !strcmp(v[1], "restore"))) {

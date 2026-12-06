@@ -263,7 +263,8 @@ static double *gx_convolve(const double *x, int n) {
 }
 
 /* ---------- categorias ---------- */
-enum { GX_ARMA = 1, GX_LEVE, GX_LOOP, GX_CORPO, GX_MEC, GX_ESTRONDO, GX_IMPACTO, GX_CRIATURA, GX_PASSO };
+enum { GX_ARMA = 1, GX_LEVE, GX_LOOP, GX_CORPO, GX_MEC, GX_ESTRONDO, GX_IMPACTO, GX_CRIATURA, GX_PASSO, GX_AMBIENTE };
+static int gx_isloop;   /* o .SFX do som tem "loop" (definido pelo gx_pod antes do gx_process) */
 static const struct { const char *nome; int cat; } GX_SONS[] = {
     /* armas do jogador e explosões: corpo + impacto grave + cauda */
     {"45.WAV", GX_ARMA}, {"SHOTGUN.WAV", GX_ARMA}, {"SHOTGUN-X3.WAV", GX_ARMA}, {"ELEPHANTGUN.WAV", GX_ARMA},
@@ -307,6 +308,13 @@ static int gx_cat_efeito(const char *b) {
     if (n > 2 && ((u[n - 2] == 'E' && u[n - 1] == 'Q') || (n > 3 && u[n - 3] == 'R' && u[n - 2] == 'E' && u[n - 1] == 'V'))) return 0;
     for (i = 0; EXC[i]; i++) if (gx_tem(u, EXC[i])) return 0;
     if (gx_tem(u, "STEP") || gx_tem(u, "FOOT")) return GX_PASSO;
+    {   /* clima e ambiente: vento, chuva, água, grilos, fogo, fundos de floresta/cidade/caverna */
+        static const char *const AMB[] = { "WIND", "RIVER", "WATERFALL", "WATER-", "CRICKET", "AMB-FOREST", "AMB-TOWN",
+            "FOREST-AMB", "FOREST-NIGHT-AMB", "ROOFTOP-AMB", "CAVE-AMB", "ENV-FIRE", "ENV-FLAME", "ENV-TORCH", 0 };
+        if (u[0] == 'F' && u[1] == 'I' && u[2] == 'R' && u[3] == 'E' && u[4] == '0') return GX_AMBIENTE;   /* FIRE01L... */
+        if ((u[0] == 'R' && u[1] == 'A' && u[2] == 'I' && u[3] == 'N') || gx_tem(u, "-RAIN")) return GX_AMBIENTE;   /* não TRAIN */
+        for (i = 0; AMB[i]; i++) if (gx_tem(u, AMB[i])) return GX_AMBIENTE;
+    }
     for (i = 0; IMP[i]; i++) if (gx_tem(u, IMP[i])) return GX_IMPACTO;
     for (i = 0; i + 3 <= n; i++)   /* ...HIT01, GH-HITS, -HIT */
         if (u[i] == 'H' && u[i + 1] == 'I' && u[i + 2] == 'T') { d0 = u[i + 3]; if ((d0 >= '0' && d0 <= '9') || d0 == 'S' || (i && u[i - 1] == '-')) return GX_IMPACTO; }
@@ -392,11 +400,19 @@ static u8 *gx_process(const u8 *w, u32 wn, int cat, u32 *outn) {
         x[k] = s / ch;
     }
     ro = gx_rms(x, n);
-    if (cat == GX_LOOP) { for (k = 0; k < n; k++) x[n + k] = x[2 * n + k] = x[k]; L = 3 * n; } else L = n;
+    if (cat == GX_LOOP || (cat == GX_AMBIENTE && gx_isloop)) { for (k = 0; k < n; k++) x[n + k] = x[2 * n + k] = x[k]; L = 3 * n; } else L = n;
     y = gx_resample(x, L, (int)sr, &m);
     gfx_free(x);
     if (!y) return 0;
-    if (cat >= GX_IMPACTO) {   /* efeitos: corpo/peso sem realce de agudos nem cauda (o reverb por cenário dá o espaço) */
+    if (cat == GX_AMBIENTE) {   /* clima/ambiente: só corpo e grave; nada de agudos (é ruído) nem compressão */
+        gx_bq f;
+        bq_hp(&f, 30, 0.70710678); bq_buf(&f, y, m);
+        bq_lshelf(&f, 150, 0.7, 3); bq_buf(&f, y, m);
+        bq_peak(&f, 6000, 0.8, -1); bq_buf(&f, y, m);
+        if (gx_isloop) { a = gx_round((double)n * SR / sr); b = 2 * a; if (b > m) b = m; } else { a = 0; b = m; }
+        g = ro / (gx_rms(y + a, b - a) + 1e-12); for (k = 0; k < m; k++) y[k] *= g;
+        gx_limit(y, m, 0.966, 14, 60);
+    } else if (cat >= GX_IMPACTO) {   /* efeitos: corpo/peso sem realce de agudos nem cauda (o reverb por cenário dá o espaço) */
         gx_bq f;
         bq_hp(&f, cat == GX_IMPACTO ? 25 : 30, 0.70710678); bq_buf(&f, y, m);
         if (cat == GX_IMPACTO) {
@@ -587,6 +603,21 @@ static int gx_pod(void *h, const char *side, int restore_only, int *falhas, int 
         if (esz == 0 || esz > 64u << 20 || eoff > sz || esz > sz - eoff) { (*falhas)++; continue; }
         if (!(w = gfx_alloc(esz))) { (*falhas)++; continue; }
         if (!gfx_rd(h, eoff, w, esz)) { gfx_free(w); (*falhas)++; continue; }
+        gx_isloop = 0;
+        if (cat == GX_AMBIENTE) {   /* procura <mesmo nome>.SFX e vê se tem "loop" */
+            const u8 *nm = str + no; u32 nl = 0, j; while (nm[nl]) nl++;
+            for (j = 0; j < n && nl > 4; j++) {
+                u32 n2, s2, o2; const u8 *m2;
+                memcpy(&n2, tab + j * 20, 4); memcpy(&s2, tab + j * 20 + 4, 4); memcpy(&o2, tab + j * 20 + 8, 4);
+                if (n2 >= sn) continue;
+                m2 = str + n2;
+                if (gx_ieq(m2, nm, nl - 3) && gx_ieq(m2 + nl - 3, (const u8 *)"SFX", 3) && !m2[nl] && s2 && s2 < 4096 && o2 <= sz && s2 <= sz - o2) {
+                    static u8 t[4096]; u32 q2;
+                    if (gfx_rd(h, o2, t, s2)) for (q2 = 0; q2 + 4 <= s2; q2++) if (gx_ieq(t + q2, (const u8 *)"loop", 4)) { gx_isloop = 1; break; }
+                    break;
+                }
+            }
+        }
         o = gx_process(w, esz, cat, &on);
         gfx_free(w);
         if (!o) { (*falhas)++; continue; }
