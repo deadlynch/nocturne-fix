@@ -11,6 +11,7 @@
  *  4) limitador de 60 FPS + Sleep nas esperas ativas (CPU/GPU no máximo à toa)
  *  5) menu de opções lista resoluções altas (até 1920x1200, filtradas pelo desktop)
  *  6) "Skip cinematic" sem ponto de pulo não trava mais o jogo
+ *  7) fechar a janela (Alt+F4/X) encerra o jogo (antes: page fault ao desenhar com a janela destruída)
  *  + tridx9.dll: renderizador Direct3D 9 próprio (substitui o tridx7 DX7; sem limite de 1024 linhas),
  *    com fundos ampliados por bicúbico + nitidez adaptativa, filtro anisotrópico 16x e vsync,
  *    recuperação de dispositivo perdido (alt-tab) e HUD/master Z sem leitura da GPU (consumo como o original)
@@ -484,7 +485,7 @@ static void fail_write(void) {
 void mainCRTStartup(void) {
     static char path[600], bak[620], v10[620], dir[600]; u8 *b, *o; u32 n, on, i; int v, st, ov, ost;
     out = GetStdHandle((DWORD)-11); SetConsoleOutputCP(65001);
-    p("NocturneFix 1.7 - Nocturne (1999) + Blair Witch Vol. I-III (2000)\r\n"
+    p("NocturneFix 1.7.1 - Nocturne (1999) + Blair Witch Vol. I-III (2000)\r\n"
       "  patch oficial 1.00.52 | crash 8 bits | timer/loadings | 60 FPS | Direct3D 9 até 1920x1200 | sons de armas\r\n\r\n");
 
     if (!locate(path)) { p("[x] nocturne.exe não encontrado / not found.\r\n"); pause_exit(1); }

@@ -8,6 +8,7 @@ Um único executável (`NocturneFix.exe`, ~3 MB) que **atualiza o jogo para a v1
 
 ## Novidades
 
+- **1.7.1** — Blair Witch III: o bacamarte e a pistola de pederneira não deixam mais um "chiado" depois do disparo (gravações já brilhantes recebem realce leve). Nocturne: **Alt+F4 / fechar a janela** não faz mais o jogo falhar ao sair.
 - **1.7** — **som renovado** nos quatro jogos: **sons de armas remasterizados** (impacto grave, estalo mais nítido, cauda de ambiente), processados na hora a partir dos sons do seu próprio jogo, e **áudio moderno com DSOAL + OpenAL Soft** (DirectSound3D/EAX, 48 kHz, som 3D para fone com `--fone`). Veja [Som](#sons-de-armas). `NocturneFix --som-original` volta tudo ao original.
 - **1.6.3** — corrige um bug do próprio fix: depois de **~30 minutos de jogo** o relógio do jogo parava e o jogo "congelava" (por exemplo, ao fechar o menu de pausa). Atualize se você usa qualquer versão anterior com a correção de carregamentos.
 - **1.6.2 / 1.6.1** — some a **listra fina nas bordas** da tela (defeito das imagens de fundo originais, visível quando ampliadas); Blair Witch: não fecha mais ao repetir uma fala antes de ela acabar.
@@ -25,6 +26,7 @@ Para atualizar, basta rodar o `NocturneFix.exe` novo na pasta do jogo.
 | 3 | Vídeo de abertura (quadrado preto em sistemas atuais) | vídeo de abertura removido, o jogo abre direto no menu |
 | 4 | **CPU/GPU no máximo e ventoinhas a toda** em um jogo de 1999 | limitador de **60 FPS** e esperas que cedem a CPU (no teste: menu de 41 W/100 °C para 9 W/61 °C) |
 | 6 | **"Skip cinematic" congelava o jogo** em cinemáticas sem ponto de pulo (bug do original) | o pulo funciona quando existe; quando não existe, a cena simplesmente continua |
+| 7 | **Alt+F4 / fechar a janela fazia o jogo falhar** ao sair (o jogo ainda desenhava um quadro com a janela já destruída) | fechar a janela encerra o jogo na hora |
 | 5 | Menu de opções só oferecia até 1280×1024 (e mostrava "320×240" para qualquer outra) | lista **640×480 até 1920×1200**, só as que cabem no seu monitor |
 | + | Preso em **640×480** e limitado a **1024 linhas** | **`tridx9.dll`**: renderizador **Direct3D 9** escrito do zero no lugar do original (DirectX 7). Roda até **1920×1200** |
 | + | Cenários borrados em resolução alta | fundos ampliados com **bicúbico + nitidez adaptativa** (estilo AMD CAS), **filtro anisotrópico 16x** e **vsync**, já ligados por padrão. As bordas defeituosas das imagens originais (listra clara na direita/no topo) são ignoradas (`d3d9TrimEdges=0` no `system\render.ini` desliga) |
@@ -215,6 +217,7 @@ Projeto de fã, sem relação com a Terminal Reality, a Gathering of Developers 
 4. No frame limit and busy-waiting everywhere: adds a **60 FPS limiter** and yielding waits (menu went from 41 W/100 °C to 9 W/61 °C in testing).
 5. Options menu now lists 640×480 up to 1920×1200 (filtered by your desktop size).
 6. "Skip cinematic" no longer freezes the game forever on cutscenes that have no skip point (an original bug: the fallback fast-forward stopped updating animations, so the cutscene never ended).
+6b. Closing the window (Alt+F4/X) no longer crashes the game on exit (it drew one more frame after the window was destroyed); it now quits right away.
 7. **New Direct3D 9 renderer (`tridx9.dll`)** written from scratch to replace the original DirectX 7 one, removing its 1024-line limit: the game runs at up to **1920×1200** (the cap comes from the game executable's own 1200-row tables).
 8. Better image out of the box: the 640×480 pre-rendered backgrounds are upscaled with bicubic + adaptive sharpening (AMD CAS style), plus 16x anisotropic filtering and vsync. The artifact rows/columns at the edges of the original backgrounds (thin light stripes on the right/top when upscaled) are hidden (`d3d9TrimEdges=0` turns it off). Optional `d3d9Sharpen`/`d3d9Upscale`/`d3d9Aniso`/`d3d9VSync` keys in `system\render.ini`.
 

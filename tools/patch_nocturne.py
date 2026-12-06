@@ -7,6 +7,8 @@
 #  4) limitador de 60 FPS no present + Sleep(1) na espera ativa (caves no padding da AUTO; AUTO vira RWX)
 #  5) menu de opções: texto 'Resolution : WxH' real e botão percorrendo 640x480..1920x1200 (>1024 linhas só com tridx9.dll)
 #  6) 'Skip cinematic' sem ponto de pulo não entra mais no avanço rápido sem render (travava para sempre)
+#  7) fechar a janela (Alt+F4/X) encerra o jogo: WM_DESTROY chamava PostQuitMessage e o laço ainda desenhava um
+#     quadro com a janela destruída (Lock em superfície nula -> page fault); agora ExitProcess(0), como no Blair Witch
 # As caves (C abaixo) são montadas de src/asm/*.s por tools/mkcaves.py; na v1.0 o LABELHEX mantém os bytes
 # legados de src/asm/res.s (inclui código morto do botão antigo) para o exe sair idêntico ao das versões anteriores.
 # uso: patch_nocturne.py nocturne.exe saida.exe
@@ -22,6 +24,26 @@ V={
    CYCOLD='c70200050000c7420400040000e944fdffffc7420400030000c70200040000e932fdffff81fe2c0100007512c74004f0000000c70040010000e918fdffff81fe800100007512c74004f0000000c70040010000e9fefcffff81fee00100007512c7400480010000c70000020000e9e4fcffff81fe580200000f84cbfcffff81fe0003000075c0c7400458020000c70020030000e9befcffff8b1554935b008b720481fef00000007512c70200020000c742048001'),
 }
 C={"1.0": {"CAVE8": 5716608, "LIM": 5716640, "LABEL": 5716800, "CYCLE": 5044913, "A_TAB": 5797128, "A_FMT": 5797200, "A_SU32": 5797219, "LIMHEX": "0000000000000000908db4260000000060833da03a57000075206a01ff15e4435700c705a03a570001000000ff15ec4357008d0440a3a43a5700ff15ec4357008d04408b0da43a570029c17e1989c831d2b903000000f7f185c075014050ff15b8455700ebd481f96affffff7d05a3a43a57008305a43a570032615356575589e5e960ecfdff66902e8db42600000000e81b3efeff606a01ff15b845570061c3", "LABELHEX": "a194805b00ff7004ff30685075580068503bcc01e897effeff83c410e91fbaf5ff8b1594805b00b906000000803d95fb5b00397505b909000000beffffffff31c08b3cc5087558003b3a750e8b3cc50c7558003b7a04750289c64039c872e2833d2c3bcc010174094639ce720a31f6eb064e79038d71ff8b04f50875580089028b04f50c755800894204e952bcf5ff", "CYCLEHEX": "53556863755800e8e3300800686e75580050e8e830080083c40c81ec9c000000c74424249c000000546afe6a00ffd08b5c246c8b6c247081c49c0000008b1594805b008d3d0875580083ceff31c08b0cc73b0a750b8b4cc7043b4a04750289c6403c0972e96a09833d2c3bcc0101740a4683fe09720a31f6eb064e79036a085e8b04f739d877198b4cf70439e9771181f9000400007610803d95fb5b00397407ff0c2475c2eb058902894a04585d5be9bcfcffff"}, "1.00.52": {"CAVE8": 5721120, "LIM": 5721152, "LABEL": 5721312, "CYCLE": 5048533, "A_TAB": 5801691, "A_FMT": 5801763, "A_SU32": 5801782, "LIMHEX": "0000000000000000908db4260000000060833d404c57000075206a01ff15e4535700c705404c570001000000ff15ec5357008d0440a3444c5700ff15ec5357008d04408b0d444c570029c17e1989c831d2b903000000f7f185c075014050ff15b8555700ebd481f96affffff7d05a3444c57008305444c570032615356575589e5e950ecfdff66902e8db42600000000e80b3efeff606a01ff15b855570061c3", "LABELHEX": "a154935b00ff7004ff30682387580068805bcc01e897effeff83c410e981b6f5ff", "CYCLEHEX": "53556836875800e84f340800684187580050e85434080083c40c81ec9c000000c74424249c000000546afe6a00ffd08b5c246c8b6c247081c49c0000008b1554935b008d3ddb86580083ceff31c08b0cc73b0a750b8b4cc7043b4a04750289c6403c0972e96a09833d5c5bcc0101740a4683fe09720a31f6eb064e79036a085e8b04f739d877198b4cf70439e9771181f9000400007610803d850e5c00397407ff0c2475c2eb058902894a04585d5be9a2fcffff"}}
+
+def iat(d,name):
+    """VA da entrada da IAT de uma função importada pelo nome"""
+    pe=struct.unpack_from('<I',d,0x3c)[0]; ns=struct.unpack_from('<H',d,pe+6)[0]; oh=pe+24; so=oh+struct.unpack_from('<H',d,pe+20)[0]
+    ib=struct.unpack_from('<I',d,oh+28)[0]; secs=[struct.unpack_from('<IIII',d,so+i*40+8) for i in range(ns)]
+    def r2o(r):
+        for vs,va,rs,ra in secs:
+            if va<=r<va+max(vs,rs): return ra+r-va
+    o=r2o(struct.unpack_from('<I',d,oh+104)[0])
+    while True:
+        olt,_,_,nm,ft=struct.unpack_from('<5I',d,o)
+        if not nm: break
+        k=0
+        while True:
+            e=struct.unpack_from('<I',d,r2o(olt or ft)+4*k)[0]
+            if not e: break
+            if not e&0x80000000 and d[r2o(e)+2:r2o(e)+3+len(name)]==name.encode()+b'\0': return ib+ft+4*k
+            k+=1
+        o+=20
+    raise SystemExit('import %s não encontrado'%name)
 
 def patch(d):
     d=bytearray(d); h=hashlib.sha256(d).hexdigest()
@@ -63,6 +85,10 @@ def patch(d):
     s=b'user32.dll\x00EnumDisplaySettingsA\x00'; d[doff(c['A_SU32']):doff(c['A_SU32'])+len(s)]=s
     # 6) pulo de cinemática
     put(v['SKIP'],'85c00f94c0','31c0909090')
+    # 7) WM_DESTROY: push 0; call cs:[PostQuitMessage] -> call cs:[ExitProcess] (mesmo tamanho)
+    pqm=bytes.fromhex('6a002eff15')+struct.pack('<I',iat(d,'PostQuitMessage'))
+    i=d.find(pqm); assert i>0 and d.find(pqm,i+1)<0, 'WM_DESTROY'
+    d[i+5:i+9]=struct.pack('<I',iat(d,'ExitProcess'))
     return v['nome'],bytes(d)
 if __name__=='__main__':
     nome,out=patch(open(sys.argv[1],'rb').read()); open(sys.argv[2],'wb').write(out)

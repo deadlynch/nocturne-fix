@@ -263,12 +263,15 @@ static double *gx_convolve(const double *x, int n) {
 }
 
 /* ---------- categorias ---------- */
-enum { GX_ARMA = 1, GX_LEVE, GX_LOOP, GX_CORPO, GX_MEC };
+enum { GX_ARMA = 1, GX_LEVE, GX_LOOP, GX_CORPO, GX_MEC, GX_ESTRONDO };
 static const struct { const char *nome; int cat; } GX_SONS[] = {
     /* armas do jogador e explosões: corpo + impacto grave + cauda */
     {"45.WAV", GX_ARMA}, {"SHOTGUN.WAV", GX_ARMA}, {"SHOTGUN-X3.WAV", GX_ARMA}, {"ELEPHANTGUN.WAV", GX_ARMA},
-    {"M-GUN-T.WAV", GX_ARMA}, {"TURRET-TAIL.WAV", GX_ARMA}, {"WP_FLINTLOCK.WAV", GX_ARMA}, {"WP_BLUNDERBUS.WAV", GX_ARMA},
+    {"M-GUN-T.WAV", GX_ARMA}, {"TURRET-TAIL.WAV", GX_ARMA},
     {"WP_FIRESTAFF_EXPLO.WAV", GX_ARMA}, {"WP_STORM_HIT1.WAV", GX_ARMA}, {"WP_STORM_HIT2.WAV", GX_ARMA},
+    /* armas de fogo do BW III: gravações já brilhantes e com estrondo longo; com o excitador cheio e o compressor
+       o fim do disparo virava um chiado ("gás"). Excitador leve e decaimento limitado ao do original. */
+    {"WP_FLINTLOCK.WAV", GX_ESTRONDO}, {"WP_BLUNDERBUS.WAV", GX_ESTRONDO},
     /* tiros de inimigos, rifle com silenciador, cajados: corpo + cauda */
     {"LSML-SHOT1.WAV", GX_LEVE}, {"LSML-SHOT2.WAV", GX_LEVE}, {"LMED-SHOT1.WAV", GX_LEVE}, {"LMED-SHOT2.WAV", GX_LEVE},
     {"LBIG-SHOT1.WAV", GX_LEVE}, {"LBIG-SHOT2.WAV", GX_LEVE}, {"RIFLE-SILENCER.WAV", GX_LEVE},
@@ -293,15 +296,47 @@ static int gx_cat(const char *full) {
     return 0;
 }
 
-static void gx_corpo(double *x, int n) {
+static void gx_corpo(double *x, int n, double exc) {
     gx_bq f; int i;
     bq_hp(&f, 25, 0.70710678); bq_buf(&f, x, n);
     bq_peak(&f, 220, 1.0, -3); bq_buf(&f, x, n);
     bq_peak(&f, 3000, 1.0, 4); bq_buf(&f, x, n);
     bq_peak(&f, 6500, 1.2, 3); bq_buf(&f, x, n);
-    gx_exciter(x, n, 3.0, 8.0, 5000);
+    gx_exciter(x, n, exc, 8.0, 5000);
     for (i = 0; i < n; i++) x[i] = 0.7 * gx_tanh(x[i] / 0.7);
     gx_comp(x, n, 0.12, 4, 4, 120, 2);
+}
+
+/* GX_ESTRONDO: o compressor achata a dinâmica e, em disparos com estrondo longo (bacamarte do BW III), o corpo
+   depois do ataque subia 10+ dB e virava um "chiado de gás". Aqui o decaimento do som processado (relativo ao pico) não pode
+   passar de +4 dB acima do decaimento do original; o ataque (até 80 ms após o pico) fica intacto. */
+#define DC_W 480
+static void gx_decay(const double *o, double *y, int m) {
+    int F = m / DC_W, f, pk = 0, k; double *eo, *ep, *g, mo = 0, mp = 0, tol = gx_db(4), gs = 1;
+    if (F < 4) return;
+    eo = gfx_alloc((u32)F * 3 * sizeof(double));
+    if (!eo) return;
+    ep = eo + F; g = ep + F;
+    for (f = 0; f < F; f++) {
+        double so = 0, sp = 0;
+        for (k = f * DC_W; k < (f + 1) * DC_W; k++) { so += o[k] * o[k]; sp += y[k] * y[k]; }
+        eo[f] = gx_sqrt(so / DC_W); ep[f] = gx_sqrt(sp / DC_W);
+        if (f * DC_W < SR * 3 / 10) { if (eo[f] > mo) { mo = eo[f]; pk = f; } if (ep[f] > mp) mp = ep[f]; }
+    }
+    if (mo <= 0 || mp <= 0) { gfx_free(eo); return; }
+    for (f = 0; f < F; f++) {
+        double t = 1;
+        if (f >= pk + 8 && ep[f] > 0) { double al = eo[f] / mo * tol, pr = ep[f] / mp; if (pr > al) t = al / pr; }
+        gs = t < gs ? gs + (t - gs) * 0.5 : gs + (t - gs) * 0.2;   /* suaviza entre janelas de 10 ms */
+        g[f] = gs;
+    }
+    for (k = 0; k < m; k++) {   /* interpolação linear entre os centros das janelas */
+        double pos = (double)k / DC_W - 0.5, fr; int a = (int)gx_floor(pos);
+        if (a < 0) { y[k] *= g[0]; continue; }
+        if (a >= F - 1) { y[k] *= g[F - 1]; continue; }
+        fr = pos - a; y[k] *= g[a] + (g[a + 1] - g[a]) * fr;
+    }
+    gfx_free(eo);
 }
 
 /* processa um WAV (PCM 8/16 bits) e devolve um WAV novo 48 kHz mono 16 bits; 0 se não suportado/sem memória */
@@ -341,18 +376,26 @@ static u8 *gx_process(const u8 *w, u32 wn, int cat, u32 *outn) {
         gx_limit(y, m, 0.944, 24, 50);
     } else if (cat == GX_LOOP || cat == GX_CORPO) {
         gx_bq f;
-        gx_corpo(y, m);
+        gx_corpo(y, m, 3.0);
         bq_lshelf(&f, 80, 0.8, 6); bq_buf(&f, y, m);
         if (cat == GX_LOOP) { a = gx_round((double)n * SR / sr); b = 2 * a; if (b > m) b = m; } else { a = 0; b = m; }
         g = ro / (gx_rms(y + a, b - a) + 1e-12) * gx_db(3); for (k = 0; k < m; k++) y[k] *= g;
         gx_limit(y, m, 0.966, 14, 60);
     } else {
-        int pad = cat == GX_ARMA ? (int)(2.6 * SR) : (int)(2.2 * SR), M = m + pad; double *wet, wmix = cat == GX_ARMA ? 2.2 : 1.6;
+        int arma = cat == GX_ARMA || cat == GX_ESTRONDO;
+        int pad = arma ? (int)(2.6 * SR) : (int)(2.2 * SR), M = m + pad; double *wet, wmix = arma ? 2.2 : 1.6;
         if (!(z = gfx_alloc((u32)M * sizeof(double)))) { gfx_free(y); return 0; }
         for (k = 0; k < m; k++) z[k] = y[k];
         gfx_free(y); y = z;
-        gx_corpo(y, m);
-        if (cat == GX_ARMA)   /* impacto grave: varredura 120->40 Hz, ~70 ms */
+        if (cat == GX_ESTRONDO) {
+            double *yo = gfx_alloc((u32)m * sizeof(double));
+            if (!yo) { gfx_free(y); return 0; }
+            for (k = 0; k < m; k++) yo[k] = y[k];
+            gx_corpo(y, m, 0.8);
+            gx_decay(yo, y, m);
+            gfx_free(yo);
+        } else gx_corpo(y, m, 3.0);
+        if (arma)   /* impacto grave: varredura 120->40 Hz, ~70 ms */
             for (k = 0; k < (int)(0.45 * SR); k++) {
                 double t = (double)k / SR, at = t * 400 < 1 ? t * 400 : 1;
                 y[k] += 0.55 * gx_sin(2 * GX_PI * (40 * t + (80.0 / 30) * (1 - gx_exp(-30 * t)))) * gx_exp(-t * 14) * at;
