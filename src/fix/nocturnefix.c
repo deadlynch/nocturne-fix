@@ -98,6 +98,8 @@ DECL BOOL GetOpenFileNameA(OPENFILENAMEA *);
 /* ---------- utilidades sem CRT ---------- */
 void *memset(void *d, int c, unsigned n) { u8 *p = d; while (n--) *p++ = (u8)c; return d; }
 void *memcpy(void *d, const void *s, unsigned n) { u8 *p = d; const u8 *q = s; while (n--) *p++ = *q++; return d; }
+void *memmove(void *d, const void *s, unsigned n) { u8 *p = d; const u8 *q = s; if (p < q) while (n--) *p++ = *q++; else { p += n; q += n; while (n--) *--p = *--q; } return d; }
+int memcmp(const void *a, const void *b, unsigned n) { const u8 *x = a, *y = b; for (; n; n--, x++, y++) if (*x != *y) return *x - *y; return 0; }
 int _fltused = 0;
 static unsigned slen(const char *s) { unsigned n = 0; while (s[n]) n++; return n; }
 static void scat(char *d, const char *s) { d += slen(d); while ((*d++ = *s++)); }
@@ -332,12 +334,12 @@ static int dsoal_vai_estar(const char *dir) {
 }
 static void pods_todos(const char *dir, char jogo, int silencioso) {
     static char pat[700], path[700], side[720]; FINDDATA fd; HANDLE fh, f; char num[12];
-    int rest = silencioso || som_original(), armas = 0, cens = 0, cams = 0, falhas = 0, erros = 0, abertos = 0;
+    int rest = silencioso || som_original(), armas = 0, cens = 0, cams = 0, falhas = 0, erros = 0, abertos = 0, falas = 0;
     u32 rn = 0; const u8 *rt = res_get(106, &rn);
-    gx_rvtab = (const char *)rt; gx_rvn = rt ? rn : 0; gx_jogo = jogo; gx_amb_st = dsoal_vai_estar(dir);
+    gx_rvtab = (const char *)rt; gx_rvn = rt ? rn : 0; gx_jogo = jogo; gx_amb_st = dsoal_vai_estar(dir); gx_falas = 1;
     scpy(pat, dir); scat(pat, "*.pod");
     if ((fh = FindFirstFileA(pat, &fd)) == INVALID_HANDLE) { if (!silencioso) p("[!]  Nenhum .POD na pasta do jogo: som mantido.\r\n"); return; }
-    if (!rest) p("[..] Sons de armas e efeitos (impacto, corpo, cauda) e reverb por cenário...\r\n");
+    if (!rest) p("[..] Sons, falas e reverb por cenário (pode levar alguns segundos)...\r\n");
     do {
         int r, fa, ca;
         if (fd.attr & 0x10) continue;
@@ -348,7 +350,8 @@ static void pods_todos(const char *dir, char jogo, int silencioso) {
         r = gx_pod(f, side, rest, &fa, &ca);
         CloseHandle(f);
         if (r == -2 || r == -3) erros++;
-        else if (r > 0) { armas += r - gx_nset; cens += gx_nset; cams += ca; falhas += fa; }
+        if (r == -4) { p("[!]  "); p(fd.name); p(": arquivo de desfazer de outra versão do fix; mantido como está (use o NocturneFix mais novo).\r\n"); }
+        else if (r > 0) { armas += r - gx_nset - gx_nfala; cens += gx_nset; falas += gx_nfala; cams += ca; falhas += fa; }
     } while (FindNextFileA(fh, &fd));
     FindClose(fh);
     if (silencioso) return;
@@ -357,6 +360,7 @@ static void pods_todos(const char *dir, char jogo, int silencioso) {
     if (rest) { p("[ok] Sons de armas e reverb originais restaurados.\r\n"); return; }
     utoa((unsigned)armas, num); p("[ok] Sons remasterizados (armas e efeitos): "); p(num);
     if (falhas) { utoa((unsigned)falhas, num); p(" ("); p(num); p(" ignorados)"); }
+    if (falas) { utoa((unsigned)falas, num); p(". Falas: "); p(num); }
     utoa((unsigned)cams, num); p(". Reverb: "); p(num); p(" câmeras em ");
     utoa((unsigned)cens, num); p(num); p(" cenários. Para voltar: NocturneFix --som-original\r\n");
 }
@@ -505,7 +509,7 @@ static void fail_write(void) {
 void mainCRTStartup(void) {
     static char path[600], bak[620], v10[620], dir[600]; u8 *b, *o; u32 n, on, i; int v, st, ov, ost;
     out = GetStdHandle((DWORD)-11); SetConsoleOutputCP(65001);
-    p("NocturneFix 1.8.1 - Nocturne (1999) + Blair Witch Vol. I-III (2000)\r\n"
+    p("NocturneFix 1.9 - Nocturne (1999) + Blair Witch Vol. I-III (2000)\r\n"
       "  patch oficial 1.00.52 | crash 8 bits | timer/loadings | 60 FPS | Direct3D 9 até 1920x1200 | sons de armas\r\n\r\n");
 
     if (!locate(path)) { p("[x] nocturne.exe não encontrado / not found.\r\n"); pause_exit(1); }

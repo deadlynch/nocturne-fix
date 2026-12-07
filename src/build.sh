@@ -49,7 +49,7 @@ echo "== NocturneFix.exe"
 ( cd fix
   for l in kernel32 user32 advapi32 comdlg32; do llvm-dlltool -m i386 -k -d $l.def -l $l.lib; done
   llvm-rc /fo res.res res.rc
-  clang --target=i686-pc-windows-msvc -Os -ffreestanding -fno-builtin -fno-stack-protector -mno-sse \
+  clang --target=i686-pc-windows-msvc -Os -ffreestanding -fno-builtin -fno-stack-protector -mno-sse -Ishim \
         -Wno-incompatible-library-redeclaration -c nocturnefix.c -o nocturnefix.obj
   lld-link /subsystem:console,5.01 /entry:mainCRTStartup /nodefaultlib /out:NocturneFix.exe nocturnefix.obj res.res \
            kernel32.lib user32.lib advapi32.lib comdlg32.lib /safeseh:no /dynamicbase /nxcompat )

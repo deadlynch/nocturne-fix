@@ -75,24 +75,25 @@ static double gx_white(void) { gx_seed ^= gx_seed << 13; gx_seed ^= gx_seed >> 1
 
 /* ---------- biquads (RBJ, como os filtros do ffmpeg) ---------- */
 #define SR 48000
+static int gx_sr = SR;   /* taxa usada por filtros/compressor/limitador (48 kHz, exceto falas: taxa original) */
 typedef struct { double b0, b1, b2, a1, a2, x1, x2, y1, y2; } gx_bq;
 static void bq_norm(gx_bq *f, double b0, double b1, double b2, double a0, double a1, double a2) {
     f->b0 = b0 / a0; f->b1 = b1 / a0; f->b2 = b2 / a0; f->a1 = a1 / a0; f->a2 = a2 / a0; f->x1 = f->x2 = f->y1 = f->y2 = 0;
 }
 static void bq_hp(gx_bq *f, double f0, double q) {
-    double w = 2 * GX_PI * f0 / SR, c = gx_cos(w), a = gx_sin(w) / (2 * q);
+    double w = 2 * GX_PI * f0 / gx_sr, c = gx_cos(w), a = gx_sin(w) / (2 * q);
     bq_norm(f, (1 + c) / 2, -(1 + c), (1 + c) / 2, 1 + a, -2 * c, 1 - a);
 }
 static void bq_lp(gx_bq *f, double f0, double q) {
-    double w = 2 * GX_PI * f0 / SR, c = gx_cos(w), a = gx_sin(w) / (2 * q);
+    double w = 2 * GX_PI * f0 / gx_sr, c = gx_cos(w), a = gx_sin(w) / (2 * q);
     bq_norm(f, (1 - c) / 2, 1 - c, (1 - c) / 2, 1 + a, -2 * c, 1 - a);
 }
 static void bq_peak(gx_bq *f, double f0, double q, double g) {
-    double w = 2 * GX_PI * f0 / SR, c = gx_cos(w), a = gx_sin(w) / (2 * q), A = gx_exp(g * 0.05756462732485114210);
+    double w = 2 * GX_PI * f0 / gx_sr, c = gx_cos(w), a = gx_sin(w) / (2 * q), A = gx_exp(g * 0.05756462732485114210);
     bq_norm(f, 1 + a * A, -2 * c, 1 - a * A, 1 + a / A, -2 * c, 1 - a / A);
 }
 static void bq_lshelf(gx_bq *f, double f0, double q, double g) {
-    double w = 2 * GX_PI * f0 / SR, c = gx_cos(w), a = gx_sin(w) / (2 * q), A = gx_exp(g * 0.05756462732485114210), r = 2 * gx_sqrt(A) * a;
+    double w = 2 * GX_PI * f0 / gx_sr, c = gx_cos(w), a = gx_sin(w) / (2 * q), A = gx_exp(g * 0.05756462732485114210), r = 2 * gx_sqrt(A) * a;
     bq_norm(f, A * ((A + 1) - (A - 1) * c + r), 2 * A * ((A - 1) - (A + 1) * c), A * ((A + 1) - (A - 1) * c - r),
             (A + 1) + (A - 1) * c + r, -2 * ((A - 1) + (A + 1) * c), (A + 1) + (A - 1) * c - r);
 }
@@ -109,7 +110,7 @@ static void gx_exciter(double *x, int n, double amount, double drive, double fre
     double rdrive = 12.0 / drive, rbdr = rdrive / 10.5 * 780.0 / 33.0, kpa, kpb, ap, kc, srct, sq, knb, kna, an, imr, pwrq, pm = 0, po = 0;
     kpa = gx_D(2 * rdrive * rdrive - 1) + 1; kpb = (2 - kpa) / 2; ap = (rdrive * rdrive - kpa + 1) / 2;
     kc = kpa / gx_D(2 * gx_D(2 * rdrive * rdrive - 1) - 2 * rdrive * rdrive);
-    srct = (0.1 * SR) / (0.1 * SR + 1); sq = kc * kc + 1;
+    srct = (0.1 * gx_sr) / (0.1 * gx_sr + 1); sq = kc * kc + 1;
     knb = -rbdr / gx_D(sq); kna = 2 * kc * rbdr / gx_D(sq); an = rbdr * rbdr / sq;
     imr = 2 * knb + gx_D(2 * kna + 4 * an - 1); pwrq = 2 / (imr + 1);
     for (i = 0; i < 4; i++) bq_hp(&h[i], freq, 0.70710678118654752440);
@@ -127,7 +128,7 @@ static void gx_exciter(double *x, int n, double amount, double drive, double fre
 static void gx_comp(double *x, int n, double thr, double ratio, double att_ms, double rel_ms, double makeup) {
     double knee = 2.82843, thres = gx_log(thr), lks = thr / gx_sqrt(knee), lke = thr * gx_sqrt(knee), aks = lks * lks;
     double ks = gx_log(lks), ke = gx_log(lke), cke = (ke - thres) / ratio + thres;
-    double ac = 1.0 / (att_ms * SR / 4000.0), rc = 1.0 / (rel_ms * SR / 4000.0), ls = 0; int i;
+    double ac = 1.0 / (att_ms * gx_sr / 4000.0), rc = 1.0 / (rel_ms * gx_sr / 4000.0), ls = 0; int i;
     if (ac > 1) ac = 1; if (rc > 1) rc = 1;
     for (i = 0; i < n; i++) {
         double a = x[i] * x[i], g = 1;
@@ -146,7 +147,7 @@ static void gx_comp(double *x, int n, double thr, double ratio, double att_ms, d
 
 /* ---------- limitador com antecipação ---------- */
 static void gx_limit(double *x, int n, double lim, int la, double rel_ms) {
-    double g = 1, rc = 1 - gx_exp(-1.0 / (rel_ms * SR / 1000.0)); int i, j;
+    double g = 1, rc = 1 - gx_exp(-1.0 / (rel_ms * gx_sr / 1000.0)); int i, j;
     for (i = 0; i < n; i++) {
         double pk = 0, t;
         for (j = i; j < n && j <= i + la; j++) if (gx_fabs(x[j]) > pk) pk = gx_fabs(x[j]);
@@ -525,6 +526,63 @@ static u8 *gx_process(const u8 *w, u32 wn, int cat, u32 *outn) {
     return o;
 }
 
+/* ---------- falas (MP3 -> WAV tratado) ----------
+   O carregador de diálogos (SCScript::dbLoad) procura "sound\<fala>.wav" antes de "<fala>.mp3" nos quatro jogos.
+   O patcher decodifica cada fala (minimp3, CC0), trata a voz na taxa original e grava um WAV; na tabela do .POD o nome
+   FALA.MP3 vira FALA.WAV (mesmo tamanho; o MP3 continua no arquivo). Volume: cada fala vai para a mediana do .POD. */
+#define MINIMP3_IMPLEMENTATION
+#define MINIMP3_NO_SIMD
+#include "third/minimp3.h"
+/* decodifica para mono double; devolve n amostras (0 se falhar); *hz = taxa */
+static double *gx_mp3(const u8 *b, u32 n, int *ns, int *hz) {
+    static mp3dec_t dec; static short pcm[MINIMP3_MAX_SAMPLES_PER_FRAME]; mp3dec_frame_info_t fi;
+    u32 q = 0; int tot = 0, k, s; double *x; *ns = 0; *hz = 0;
+    mp3dec_init(&dec);
+    while (q < n) { s = mp3dec_decode_frame(&dec, b + q, (int)(n - q), 0, &fi); if (!fi.frame_bytes) break; q += fi.frame_bytes; tot += s; if (s && !*hz) *hz = fi.hz; }
+    if (tot <= 0 || *hz < 8000 || *hz > SR || !(x = gfx_alloc((u32)tot * sizeof(double) + 16))) return 0;
+    mp3dec_init(&dec); q = 0; tot = 0;
+    while (q < n) {
+        s = mp3dec_decode_frame(&dec, b + q, (int)(n - q), pcm, &fi);
+        if (!fi.frame_bytes) break;
+        q += fi.frame_bytes;
+        for (k = 0; k < s; k++) x[tot + k] = fi.channels == 2 ? (pcm[2 * k] + pcm[2 * k + 1]) / 65536.0 : pcm[k] / 32768.0;
+        tot += s;
+    }
+    *ns = tot; return x;
+}
+/* RMS só dos trechos com voz (janelas de 20 ms acima de -45 dB) */
+static double gx_rms_voz(const double *x, int n, int hz) {
+    int w = hz / 50, k, j; double th = gx_db(-45), s = 0; int c = 0;
+    th *= th;
+    for (k = 0; k + w <= n; k += w) { double e = 0; for (j = k; j < k + w; j++) e += x[j] * x[j]; e /= w; if (e > th) { s += e; c++; } }
+    return c ? gx_sqrt(s / c) : 0;
+}
+static double gx_fala_alvo;   /* RMS de voz alvo (mediana do .POD) */
+static int gx_falas, gx_nfala;   /* liga o tratamento de falas; falas trocadas no último .POD */
+static u8 *gx_fala(const u8 *b, u32 bn, u32 *outn) {
+    int n, hz, k; double *x = gx_mp3(b, bn, &n, &hz), g, v; gx_bq f; u8 *o; u32 i;
+    if (!x) return 0;
+    gx_sr = hz;
+    bq_hp(&f, 80, 0.70710678); bq_buf(&f, x, n);
+    bq_peak(&f, 250, 1.0, -2.5); bq_buf(&f, x, n);
+    if (hz >= 16000) { bq_peak(&f, 3000, 0.9, 3); bq_buf(&f, x, n); }
+    gx_comp(x, n, 0.25, 2.5, 5, 150, 1);
+    v = gx_rms_voz(x, n, hz);
+    g = v > 0 && gx_fala_alvo > 0 ? gx_fala_alvo / v : 1;
+    if (g > gx_db(9)) g = gx_db(9); if (g < gx_db(-9)) g = gx_db(-9);
+    for (k = 0; k < n; k++) x[k] *= g;
+    gx_limit(x, n, 0.95, hz / 2000 + 1, 60);
+    gx_sr = SR;
+    *outn = 44 + (u32)n * 2;
+    if (!(o = gfx_alloc(*outn))) { gfx_free(x); return 0; }
+    memcpy(o, "RIFF", 4); i = *outn - 8; memcpy(o + 4, &i, 4); memcpy(o + 8, "WAVEfmt ", 8);
+    i = 16; memcpy(o + 16, &i, 4); o[20] = 1; o[22] = 1; i = (u32)hz; memcpy(o + 24, &i, 4); i = (u32)hz * 2; memcpy(o + 28, &i, 4); o[32] = 2; o[34] = 16;
+    memcpy(o + 36, "data", 4); i = (u32)n * 2; memcpy(o + 40, &i, 4);
+    for (k = 0; k < n; k++) { int s = gx_round(x[k] * 32767.0); if (s > 32767) s = 32767; if (s < -32768) s = -32768; o[44 + k * 2] = (u8)s; o[45 + k * 2] = (u8)(s >> 8); }
+    gfx_free(x);
+    return o;
+}
+
 /* ---------- reverb por câmera (arquivos .SET) ----------
    Cada câmera fixa tem uma linha "reverbPreset" (índice EAX 1.0 de 0 a 26) no .SET do cenário; o jogo troca o reverb
    ao trocar de câmera, mas só 61 das 1534 câmeras do Nocturne tinham um valor. A tabela (recurso, tools/reverb_*.txt)
@@ -579,9 +637,9 @@ static u8 *gx_reverb(const u8 *b, u32 n, const u8 *set, u32 sl, u32 *on, int *mu
 /* ---------- .POD (POD2): aplicar / desfazer ---------- */
 /* resultado: >=0 sons trocados; -1 não é POD2; -2 erro de leitura/escrita; -3 sem memória */
 static int gx_pod(void *h, const char *side, int restore_only, int *falhas, int *cams) {
-    u8 hdr[96], *tab, *orig = 0, *nt = 0, *str = 0, *sc; u32 n, tn, sz, sn, i, maxno = 0, scn, cur, osz;
-    int troc = 0;
-    *falhas = 0; *cams = 0; gx_nset = 0;
+    u8 hdr[96], *tab, *orig = 0, *nt = 0, *str = 0, *sc, *conv = 0; u32 n, tn, sz, sn, i, maxno = 0, scn, cur, osz, nren = 0, scl;
+    int troc = 0, fpod = 0;
+    *falhas = 0; *cams = 0; gx_nset = 0; gx_nfala = 0;
     if (!gfx_rd(h, 0, hdr, 96) || !meq(hdr, (const u8 *)"POD2", 4)) return -1;
     memcpy(&n, hdr + 88, 4);
     if (n == 0 || n > 200000) return -1;
@@ -591,13 +649,20 @@ static int gx_pod(void *h, const char *side, int restore_only, int *falhas, int 
     sz = gfx_size(h);
     /* desfaz a aplicação anterior, se a tabela atual for a que gravamos */
     if ((sc = gfx_readfile(side, &scn))) {
-        if (scn == 12 + 2 * tn && meq(sc, (const u8 *)"NFS1", 4) && meq(sc + 8, (const u8 *)&n, 4)) {
+        /* NFS1: "NFS1" osz n | tabela original | tabela nova
+           NFS2: "NFS2" osz n nren | tabela original | tabela nova | nren x (posição u32, 4 bytes originais do nome) */
+        u32 hl = 0, nr = 0, k;
+        if (scn == 12 + 2 * tn && meq(sc, (const u8 *)"NFS1", 4)) hl = 12;
+        else if (scn >= 16 + 2 * tn && meq(sc, (const u8 *)"NFS2", 4)) { memcpy(&nr, sc + 12, 4); if (scn == 16 + 2 * tn + nr * 8) hl = 16; }
+        if (hl && meq(sc + 8, (const u8 *)&n, 4)) {
             memcpy(&osz, sc + 4, 4);
-            if (meq(tab, sc + 12 + tn, tn) || meq(tab, sc + 12, tn)) {
-                if (!gfx_wr(h, 96, sc + 12, tn) || osz > sz || !gfx_trunc(h, osz)) { gfx_free(sc); gfx_free(tab); return -2; }
-                memcpy(tab, sc + 12, tn); sz = osz;
+            if (meq(tab, sc + hl + tn, tn) || meq(tab, sc + hl, tn)) {
+                if (!gfx_wr(h, 96, sc + hl, tn) || osz > sz || !gfx_trunc(h, osz)) { gfx_free(sc); gfx_free(tab); return -2; }
+                for (k = 0; k < nr; k++) { u32 po; memcpy(&po, sc + hl + 2 * tn + k * 8, 4); if (po + 4 <= osz) gfx_wr(h, po, sc + hl + 2 * tn + k * 8 + 4, 4); }
+                memcpy(tab, sc + hl, tn); sz = osz;
             }
         }
+        if (!hl) { gfx_free(sc); gfx_free(tab); return -4; }   /* formato desconhecido (versão mais nova do fix?): não mexe */
         gfx_free(sc); gfx_delete(side);
     }
     if (restore_only) { gfx_free(tab); return 0; }
@@ -608,8 +673,31 @@ static int gx_pod(void *h, const char *side, int restore_only, int *falhas, int 
     if (!gfx_rd(h, 96 + tn, str, sn)) { troc = -2; goto fim; }
     memcpy(orig, tab, tn); memcpy(nt, tab, tn);
     /* grava o arquivo de desfazer antes de mexer no .POD */
-    if (!(sc = gfx_alloc(12 + 2 * tn))) { troc = -3; goto fim; }
-    memcpy(sc, "NFS1", 4); memcpy(sc + 4, &sz, 4); memcpy(sc + 8, &n, 4); memcpy(sc + 12, orig, tn);
+    if (!(sc = gfx_alloc(16 + 2 * tn + n * 8))) { troc = -3; goto fim; }
+    memcpy(sc, "NFS2", 4); memcpy(sc + 4, &sz, 4); memcpy(sc + 8, &n, 4); memcpy(sc + 12, &nren, 4); memcpy(sc + 16, orig, tn);
+    /* .POD de falas (50+ MP3): alvo de volume = mediana do RMS de voz de até ~150 falas */
+    if (gx_falas) {
+        u32 nm3 = 0, step, c = 0; static double med[160];
+        for (i = 1; i < n; i++) { u32 no; memcpy(&no, tab + i * 20, 4); if (no + 4 < sn) { u32 e = no; while (e < sn && str[e]) e++; if (e < sn && e - no > 4 && gx_ieq(str + e - 4, (const u8 *)".MP3", 4)) nm3++; } }
+        if (nm3 >= 50) {
+            fpod = 1; step = nm3 / 150 + 1;
+            for (i = 1, nm3 = 0; i < n && c < 160; i++) {
+                u32 no, esz, eoff, e; memcpy(&no, tab + i * 20, 4); memcpy(&esz, tab + i * 20 + 4, 4); memcpy(&eoff, tab + i * 20 + 8, 4);
+                if (no + 4 >= sn) continue;
+                e = no; while (e < sn && str[e]) e++;
+                if (!(e < sn && e - no > 4 && gx_ieq(str + e - 4, (const u8 *)".MP3", 4))) continue;
+                if (nm3++ % step || !esz || esz > 16u << 20 || eoff > sz || esz > sz - eoff) continue;
+                {   u8 *w = gfx_alloc(esz); int ns, hz; double *x, v;
+                    if (!w) continue;
+                    if (gfx_rd(h, eoff, w, esz) && (x = gx_mp3(w, esz, &ns, &hz))) { v = gx_rms_voz(x, ns, hz); if (v > 0) med[c++] = v; gfx_free(x); }
+                    gfx_free(w);
+                }
+            }
+            {   u32 a, b2; for (a = 1; a < c; a++) { double t = med[a]; for (b2 = a; b2 > 0 && med[b2 - 1] > t; b2--) med[b2] = med[b2 - 1]; med[b2] = t; } }
+            gx_fala_alvo = c ? med[c / 2] : 0;
+            if (!c || !(conv = gfx_alloc(n))) fpod = 0;
+        }
+    }
     cur = sz;
     for (i = 0; i < n; i++) {
         u32 no, esz, eoff, on; int cat; u8 *w, *o;
@@ -623,6 +711,17 @@ static int gx_pod(void *h, const char *side, int restore_only, int *falhas, int 
             const u8 *nm = str + no, *b = nm, *q;
             for (q = nm; *q; q++) if (*q == '\\' || *q == '/') b = q + 1;
             cat = 0;
+            if (fpod && q - b > 4 && gx_ieq(q - 4, (const u8 *)".MP3", 4)) {
+                u8 *w; u32 po = 96 + tn + (u32)(q - str) - 3;
+                if (esz == 0 || esz > 16u << 20 || eoff > sz || esz > sz - eoff || !(w = gfx_alloc(esz))) { (*falhas)++; continue; }
+                if (!gfx_rd(h, eoff, w, esz)) { gfx_free(w); (*falhas)++; continue; }
+                o = gx_fala(w, esz, &on);
+                gfx_free(w);
+                if (!o) { (*falhas)++; continue; }
+                memcpy(sc + 16 + 2 * tn + nren * 8, &po, 4); memcpy(sc + 16 + 2 * tn + nren * 8 + 4, q - 3, 3); sc[16 + 2 * tn + nren * 8 + 7] = 0;
+                nren++; gx_nfala++; conv[i] = 1;
+                goto grava;
+            }
             if (gx_rvtab && q - b > 4 && gx_ieq(q - 4, (const u8 *)".SET", 4)) cat = -1;
             else if (!(cat = gx_cat((const char *)nm))) continue;
             if (cat == -1) {
@@ -661,15 +760,53 @@ static int gx_pod(void *h, const char *side, int restore_only, int *falhas, int 
         gfx_free(w);
         if (!o) { if (!gx_pulado) (*falhas)++; continue; }
     grava:
-        if (troc == 0 && !gfx_writefile(side, sc, 12 + 2 * tn)) { gfx_free(o); troc = -2; break; }   /* 1º som: a tabela nova é gravada no fim */
+        if (troc == 0 && !gfx_writefile(side, sc, 16 + 2 * tn)) { gfx_free(o); troc = -2; break; }   /* 1º som: a tabela nova é gravada no fim */
         if (!gfx_wr(h, cur, o, on)) { gfx_free(o); troc = -2; break; }
         memcpy(nt + i * 20 + 4, &on, 4); memcpy(nt + i * 20 + 8, &cur, 4);
         cur += on; troc++;
         gfx_free(o);
     }
+    /* falas convertidas: o .SFX delas traz "length = N" (necessário para MP3); com WAV o motor já sabe a duração e
+       trata a repetição como erro fatal ("Length ... already known", sndmain 688) -> vira "//length" */
+    if (troc > 0 && conv) {
+        u32 j, k;
+        for (j = 1; j < n && troc > 0; j++) {
+            u32 nj, sj, oj, ej, on; const u8 *mj; u8 *w, *o;
+            memcpy(&nj, tab + j * 20, 4); memcpy(&sj, tab + j * 20 + 4, 4); memcpy(&oj, tab + j * 20 + 8, 4);
+            if (nj >= sn) continue;
+            mj = str + nj; ej = 0; while (nj + ej < sn && mj[ej]) ej++;
+            if (ej < 5 || !gx_ieq(mj + ej - 4, (const u8 *)".SFX", 4) || !sj || sj > 4096 || oj > sz || sj > sz - oj) continue;
+            for (k = 1; k < n; k++) {
+                u32 nk, ek; const u8 *mk;
+                if (!conv[k]) continue;
+                memcpy(&nk, tab + k * 20, 4); mk = str + nk; ek = 0; while (nk + ek < sn && mk[ek]) ek++;
+                if (ek == ej && gx_ieq(mk, mj, ej - 3)) break;
+            }
+            if (k >= n || !(w = gfx_alloc(sj)) || !(o = gfx_alloc(sj * 3 + 8))) continue;
+            if (gfx_rd(h, oj, w, sj)) {
+                u32 a2, b2 = 0; int ini = 1;
+                for (a2 = 0; a2 < sj; a2++) {
+                    if (ini && a2 + 6 <= sj && gx_ieq(w + a2, (const u8 *)"length", 6)) { o[b2++] = '/'; o[b2++] = '/'; }
+                    ini = w[a2] == '\n' || (ini && (w[a2] == ' ' || w[a2] == '\t'));
+                    o[b2++] = w[a2];
+                }
+                on = b2;
+                if (!gfx_wr(h, cur, o, on)) troc = -2;
+                else { memcpy(nt + j * 20 + 4, &on, 4); memcpy(nt + j * 20 + 8, &cur, 4); cur += on; }
+            }
+            gfx_free(w); gfx_free(o);
+        }
+    }
+    if (conv) gfx_free(conv);
     if (troc > 0) {
-        memcpy(sc + 12 + tn, nt, tn);
-        if (!gfx_writefile(side, sc, 12 + 2 * tn) || !gfx_wr(h, 96, nt, tn)) troc = -2;
+        memcpy(sc + 16 + tn, nt, tn); memcpy(sc + 12, &nren, 4); scl = 16 + 2 * tn + nren * 8;
+        if (!gfx_writefile(side, sc, scl) || !gfx_wr(h, 96, nt, tn)) troc = -2;
+        else for (i = 0; i < nren; i++) {   /* FALA.MP3 -> FALA.WAV (mesma caixa das letras) */
+            u32 po; u8 *ob = sc + 16 + 2 * tn + i * 8 + 4, nb[3];
+            memcpy(&po, sc + 16 + 2 * tn + i * 8, 4);
+            nb[0] = ob[0] >= 'a' ? 'w' : 'W'; nb[1] = ob[1] >= 'a' ? 'a' : 'A'; nb[2] = ob[2] >= 'a' ? 'v' : 'V';
+            if (!gfx_wr(h, po, nb, 3)) { troc = -2; break; }
+        }
     } else if (troc == -2) {   /* falhou no meio: volta ao tamanho original */
         gfx_trunc(h, sz); gfx_delete(side);
     }
