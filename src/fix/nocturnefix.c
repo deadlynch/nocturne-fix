@@ -321,11 +321,20 @@ static int som_original(void) { return has_arg("--som-original"); }
 /* sons de armas + reverb por câmera em todos os .POD da pasta (mesmo mecanismo reversível: <pod>.nfsom).
    jogo: 'N' Nocturne, '1'..'3' Blair Witch (seleciona as linhas da tabela de reverb, recurso 106). silencioso: só desfaz. */
 static const u8 *res_get(int id, u32 *n);
+/* ambiente estéreo envolvente só com o DSOAL (o jogo cria esses buffers como 3D; o DirectSound do Windows recusa 3D estéreo) */
+static int dsoal_vai_estar(const char *dir) {
+    static char d[700]; u32 n1; const u8 *D1 = res_get(103, &n1); u32 cn; u8 *c; int r;
+    scpy(d, dir); scat(d, "dsound.dll");
+    if (som_original() || !D1) return 0;
+    if (!exists(d)) return 1;
+    c = read_all(d, &cn); r = c && cn == n1 && meq(c, D1, cn); if (c) VirtualFree(c, 0, 0x8000);
+    return r;
+}
 static void pods_todos(const char *dir, char jogo, int silencioso) {
     static char pat[700], path[700], side[720]; FINDDATA fd; HANDLE fh, f; char num[12];
     int rest = silencioso || som_original(), armas = 0, cens = 0, cams = 0, falhas = 0, erros = 0, abertos = 0;
     u32 rn = 0; const u8 *rt = res_get(106, &rn);
-    gx_rvtab = (const char *)rt; gx_rvn = rt ? rn : 0; gx_jogo = jogo;
+    gx_rvtab = (const char *)rt; gx_rvn = rt ? rn : 0; gx_jogo = jogo; gx_amb_st = dsoal_vai_estar(dir);
     scpy(pat, dir); scat(pat, "*.pod");
     if ((fh = FindFirstFileA(pat, &fd)) == INVALID_HANDLE) { if (!silencioso) p("[!]  Nenhum .POD na pasta do jogo: som mantido.\r\n"); return; }
     if (!rest) p("[..] Sons de armas e efeitos (impacto, corpo, cauda) e reverb por cenário...\r\n");

@@ -264,7 +264,7 @@ static double *gx_convolve(const double *x, int n) {
 
 /* ---------- categorias ---------- */
 enum { GX_ARMA = 1, GX_LEVE, GX_LOOP, GX_CORPO, GX_MEC, GX_ESTRONDO, GX_IMPACTO, GX_CRIATURA, GX_PASSO, GX_AMBIENTE, GX_MUSICA };
-static int gx_isloop, gx_is3d, gx_pulado, gx_forca_mono;   /* o .SFX do som tem "loop" (definido pelo gx_pod antes do gx_process) */
+static int gx_isloop, gx_is3d, gx_pulado, gx_forca_mono, gx_amb_st;   /* o .SFX do som tem "loop" (definido pelo gx_pod antes do gx_process) */
 static const struct { const char *nome; int cat; } GX_SONS[] = {
     /* armas do jogador e explosões: corpo + impacto grave + cauda */
     {"45.WAV", GX_ARMA}, {"SHOTGUN.WAV", GX_ARMA}, {"SHOTGUN-X3.WAV", GX_ARMA}, {"ELEPHANTGUN.WAV", GX_ARMA},
@@ -433,6 +433,13 @@ static u8 *gx_process(const u8 *w, u32 wn, int cat, u32 *outn) {
         if (gx_isloop) { a = gx_round((double)n * SR / sr); b = 2 * a; if (b > m) b = m; } else { a = 0; b = m; }
         g = ro / (gx_rms(y + a, b - a) + 1e-12); for (k = 0; k < m; k++) y[k] *= g;
         gx_limit(y, m, 0.966, 14, 60);
+        if (gx_amb_st && gx_isloop && b - a > SR / 2) {   /* envolvente (só com DSOAL): R = mesmo loop deslocado de meio ciclo (sem correlação, mesmo timbre) */
+            int len = b - a, h = len / 2; double *d2 = gfx_alloc((u32)m * sizeof(double));
+            if (!d2) { gfx_free(y); return 0; }
+            for (k = a; k < b; k++) { double l = y[k], r = y[a + (k - a + h) % len]; d2[k] = (l - r) * 0.5; }
+            for (k = a; k < b; k++) y[k] -= d2[k];   /* y = (l + r)/2 ; st = (l - r)/2 */
+            st = d2;
+        }
     } else if (cat >= GX_IMPACTO) {   /* efeitos: corpo/peso sem realce de agudos nem cauda (o reverb por cenário dá o espaço) */
         gx_bq f;
         bq_hp(&f, cat == GX_IMPACTO ? 25 : 30, 0.70710678); bq_buf(&f, y, m);

@@ -30,7 +30,7 @@ static void gfx_delete(const char *p) { unlink(p); }
 int main(int c, char **v) {
     clock_t t0 = clock();
     if (c == 5 && !strcmp(v[1], "wav")) {
-        u32 n, on; u8 *w = gfx_readfile(v[3], &n), *o; gx_isloop = getenv("LOOP") != 0;
+        u32 n, on; u8 *w = gfx_readfile(v[3], &n), *o; gx_isloop = getenv("LOOP") != 0; gx_amb_st = getenv("AMBST") != 0;
         if (!w || !(o = gx_process(w, n, atoi(v[2]), &on))) { fprintf(stderr, "falhou\n"); return 1; }
         gfx_writefile(v[4], o, on);
     } else if (c == 3 && (!strcmp(v[1], "pod") || !strcmp(v[1], "restore"))) {
@@ -38,7 +38,7 @@ int main(int c, char **v) {
         if (!f) { perror(v[2]); return 1; }
         snprintf(side, sizeof side, "%s.nfsom", v[2]);
         if (rt) { gx_rvtab = rt; gx_rvn = rn; gx_jogo = getenv("JOGO") ? getenv("JOGO")[0] : 'N'; }
-        gx_forca_mono = getenv("MONO") != 0;
+        gx_forca_mono = getenv("MONO") != 0; gx_amb_st = getenv("AMBST") != 0;
         r = gx_pod(f, side, v[1][0] == 'r', &falhas, &cams);
         fclose(f);
         printf("resultado %d (cenários %d, câmeras %d), falhas %d\n", r, gx_nset, cams, falhas);
