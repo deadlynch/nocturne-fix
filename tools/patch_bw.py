@@ -11,7 +11,7 @@
 As caves vão numa seção nova '.nfix' (RWX) no fim do exe: não há padding livre suficiente no código (BW3: 9 bytes).
 O limitador é o mesmo src/asm/cave.s do Nocturne, montado com os endereços de cada jogo.
 uso: patch_bw.py exe_original saida.exe"""
-import sys, struct, hashlib, subprocess, tempfile, os
+import sys, os, struct, hashlib, subprocess, tempfile
 V = {
  'c30b8ba37ea7a2aa': dict(nome='Blair Witch Volume I - Rustin Parr', P8=(0x5ac584, 'eax'), TINIT=(0x5b221c, 0x2c9a5a0), TMOVS=0x5b2447,
      TADD=0x5b24c7, PRESENT=0x5acff0, PUMP=0x5b24f0, TBP=0x5d0450, TGT=0x5d0458, SLEEP=0x5d0658,
@@ -136,7 +136,7 @@ def patch(d):
            + b'\x8d\x70\x20\xc3'                                              # lea esi,[eax+20h]; ret
            + b'\xbe' + struct.pack('<I', cam) + b'\xc3')                        # cam: mov esi,câmera; ret
     cave += bytes(OUV - SEC - len(cave)) + ouv
-    put(site, 'be' + struct.pack('<I', cam).hex(), 'e8' + rel(site, OUV))
+    if not os.environ.get('SEM_OUVINTE'): put(site, 'be' + struct.pack('<I', cam).hex(), 'e8' + rel(site, OUV))
     # seção nova
     raw = bytes(cave) + bytes((-len(cave)) % 0x200)
     sec = b'.nfix\0\0\0' + struct.pack('<IIIIIIHHI', 0x1000, img, len(raw), RAW, 0, 0, 0, 0, 0xE0000020)

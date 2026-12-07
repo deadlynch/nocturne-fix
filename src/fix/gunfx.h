@@ -263,8 +263,8 @@ static double *gx_convolve(const double *x, int n) {
 }
 
 /* ---------- categorias ---------- */
-enum { GX_ARMA = 1, GX_LEVE, GX_LOOP, GX_CORPO, GX_MEC, GX_ESTRONDO, GX_IMPACTO, GX_CRIATURA, GX_PASSO, GX_AMBIENTE };
-static int gx_isloop;   /* o .SFX do som tem "loop" (definido pelo gx_pod antes do gx_process) */
+enum { GX_ARMA = 1, GX_LEVE, GX_LOOP, GX_CORPO, GX_MEC, GX_ESTRONDO, GX_IMPACTO, GX_CRIATURA, GX_PASSO, GX_AMBIENTE, GX_MUSICA };
+static int gx_isloop, gx_is3d, gx_pulado, gx_forca_mono;   /* o .SFX do som tem "loop" (definido pelo gx_pod antes do gx_process) */
 static const struct { const char *nome; int cat; } GX_SONS[] = {
     /* armas do jogador e explosões: corpo + impacto grave + cauda */
     {"45.WAV", GX_ARMA}, {"SHOTGUN.WAV", GX_ARMA}, {"SHOTGUN-X3.WAV", GX_ARMA}, {"ELEPHANTGUN.WAV", GX_ARMA},
@@ -302,7 +302,10 @@ static int gx_cat_efeito(const char *b) {
         "GROAN", "-BITE", 0 };
     for (n = 0; b[n] && b[n] != '.' && n < 63; n++) u[n] = (char)(b[n] >= 'a' && b[n] <= 'z' ? b[n] - 32 : b[n]);
     u[n] = 0;
-    if (n < 2 || (u[0] == 'C' && u[1] == 'U' && u[2] == 'E')) return 0;
+    if (n < 2) return 0;
+    /* música: CUE12 (Nocturne), AMB-CUE3 (BW I), ...MUSIC... (BW I/II), XBLAIRMENU */
+    if ((u[0] == 'C' && u[1] == 'U' && u[2] == 'E' && u[3] >= '0' && u[3] <= '9') || gx_tem(u, "AMB-CUE") || gx_tem(u, "MUSIC")
+        || gx_tem(u, "BLAIRMENU")) return GX_MUSICA;
     if (u[0] == 'A' && u[1] >= '0' && u[1] <= '9' && u[2] == 'S') return 0;                    /* falas A2S2_... */
     if (u[0] == 'A' && u[1] == 'R' && u[2] >= '0' && u[2] <= '9') return 0;
     if (n > 2 && ((u[n - 2] == 'E' && u[n - 1] == 'Q') || (n > 3 && u[n - 3] == 'R' && u[n - 2] == 'E' && u[n - 1] == 'V'))) return 0;
@@ -380,7 +383,7 @@ static void gx_decay(const double *o, double *y, int m) {
 /* processa um WAV (PCM 8/16 bits) e devolve um WAV novo 48 kHz mono 16 bits; 0 se não suportado/sem memória */
 static u8 *gx_process(const u8 *w, u32 wn, int cat, u32 *outn) {
     u32 q = 12, fmt = 0, ch = 0, sr = 0, bits = 0, dn = 0, cl, i; const u8 *dp = 0;
-    double *x, *y, *z = 0, ro, g; int n, m, a, b, L, k; u8 *o;
+    double *x, *y, *z = 0, *st = 0, ro, g; int n, m, a, b, L, k, nc; u8 *o;
     if (wn < 12 || !meq(w, (const u8 *)"RIFF", 4) || !meq(w + 8, (const u8 *)"WAVE", 4)) return 0;
     while (q + 8 <= wn) {
         memcpy(&cl, w + q + 4, 4);
@@ -390,6 +393,7 @@ static u8 *gx_process(const u8 *w, u32 wn, int cat, u32 *outn) {
         q += 8 + cl + (cl & 1);
     }
     if (!dp || fmt != 1 || (bits != 8 && bits != 16) || ch < 1 || ch > 2 || sr < 8000 || sr > SR) return 0;
+    if (cat == GX_MUSICA && ch == 2) { gx_pulado = 1; return 0; }   /* música já estéreo: fica como está */
     n = (int)(dn / (bits / 8) / ch);
     if (n < 16) return 0;
     if (!(x = gfx_alloc((u32)n * 3 * sizeof(double)))) return 0;
@@ -400,11 +404,28 @@ static u8 *gx_process(const u8 *w, u32 wn, int cat, u32 *outn) {
         x[k] = s / ch;
     }
     ro = gx_rms(x, n);
-    if (cat == GX_LOOP || (cat == GX_AMBIENTE && gx_isloop)) { for (k = 0; k < n; k++) x[n + k] = x[2 * n + k] = x[k]; L = 3 * n; } else L = n;
+    if (cat == GX_LOOP || ((cat == GX_AMBIENTE || cat == GX_MUSICA) && gx_isloop)) { for (k = 0; k < n; k++) x[n + k] = x[2 * n + k] = x[k]; L = 3 * n; } else L = n;
     y = gx_resample(x, L, (int)sr, &m);
     gfx_free(x);
     if (!y) return 0;
-    if (cat == GX_AMBIENTE) {   /* clima/ambiente: só corpo e grave; nada de agudos (é ruído) nem compressão */
+    if (cat == GX_MUSICA) {   /* música: corpo, brilho leve, mesmo volume; estéreo de Lauridsen se não for som 3D */
+        gx_bq f;
+        bq_hp(&f, 25, 0.70710678); bq_buf(&f, y, m);
+        bq_lshelf(&f, 100, 0.7, 2); bq_buf(&f, y, m);
+        gx_exciter(y, m, 0.8, 5.0, 5000);
+        if (gx_isloop) { a = gx_round((double)n * SR / sr); b = 2 * a; if (b > m) b = m; } else { a = 0; b = m; }
+        g = ro / (gx_rms(y + a, b - a) + 1e-12); for (k = 0; k < m; k++) y[k] *= g;
+        if (!gx_is3d && !gx_forca_mono) {   /* y2 = música atrasada 15 ms, sem grave (< 250 Hz fica no centro), 40% ; L = y + d, R = y - d */
+            int dl = SR * 15 / 1000; double *d2 = gfx_alloc((u32)m * sizeof(double)), pk = 0;
+            if (!d2) { gfx_free(y); return 0; }
+            for (k = 0; k < m; k++) d2[k] = k >= dl ? y[k - dl] : (gx_isloop ? y[k - dl + m] : 0);
+            bq_hp(&f, 250, 0.70710678); bq_buf(&f, d2, m);
+            for (k = 0; k < m; k++) d2[k] *= 0.4;
+            for (k = 0; k < m; k++) { double l = y[k] + d2[k], r = y[k] - d2[k]; if (gx_fabs(l) > pk) pk = gx_fabs(l); if (gx_fabs(r) > pk) pk = gx_fabs(r); }
+            if (pk > 0.966) { g = 0.966 / pk; for (k = 0; k < m; k++) { y[k] *= g; d2[k] *= g; } }
+            st = d2;
+        } else gx_limit(y, m, 0.966, 14, 60);
+    } else if (cat == GX_AMBIENTE) {   /* clima/ambiente: só corpo e grave; nada de agudos (é ruído) nem compressão */
         gx_bq f;
         bq_hp(&f, 30, 0.70710678); bq_buf(&f, y, m);
         bq_lshelf(&f, 150, 0.7, 3); bq_buf(&f, y, m);
@@ -478,17 +499,22 @@ static u8 *gx_process(const u8 *w, u32 wn, int cat, u32 *outn) {
             while (b > a + 960) { double s = 0; for (k = b - 960; k < b; k++) s += y[k] * y[k]; if (s / 960 >= th) break; b -= 480; }
         }
     }
-    *outn = 44 + (u32)(b - a) * 2;
-    if (!(o = gfx_alloc(*outn))) { gfx_free(y); return 0; }
+    nc = st ? 2 : 1;
+    *outn = 44 + (u32)(b - a) * 2 * nc;
+    if (!(o = gfx_alloc(*outn))) { gfx_free(y); if (st) gfx_free(st); return 0; }
     memcpy(o, "RIFF", 4); i = *outn - 8; memcpy(o + 4, &i, 4); memcpy(o + 8, "WAVEfmt ", 8);
-    i = 16; memcpy(o + 16, &i, 4); o[20] = 1; o[22] = 1; i = SR; memcpy(o + 24, &i, 4); i = SR * 2; memcpy(o + 28, &i, 4); o[32] = 2; o[34] = 16;
-    memcpy(o + 36, "data", 4); i = (u32)(b - a) * 2; memcpy(o + 40, &i, 4);
+    i = 16; memcpy(o + 16, &i, 4); o[20] = 1; o[22] = (u8)nc; i = SR; memcpy(o + 24, &i, 4); i = SR * 2 * nc; memcpy(o + 28, &i, 4); o[32] = (u8)(2 * nc); o[34] = 16;
+    memcpy(o + 36, "data", 4); i = (u32)(b - a) * 2 * nc; memcpy(o + 40, &i, 4);
     for (k = a; k < b; k++) {
-        int s = gx_round(y[k] * 32767.0);
-        if (s > 32767) s = 32767; if (s < -32768) s = -32768;
-        o[44 + (k - a) * 2] = (u8)s; o[45 + (k - a) * 2] = (u8)(s >> 8);
+        int c;
+        for (c = 0; c < nc; c++) {
+            double v = st ? (c == 0 ? y[k] + st[k] : y[k] - st[k]) : y[k];
+            int s = gx_round(v * 32767.0); u8 *q = o + 44 + ((k - a) * nc + c) * 2;
+            if (s > 32767) s = 32767; if (s < -32768) s = -32768;
+            q[0] = (u8)s; q[1] = (u8)(s >> 8);
+        }
     }
-    gfx_free(y);
+    gfx_free(y); if (st) gfx_free(st);
     return o;
 }
 
@@ -583,6 +609,9 @@ static int gx_pod(void *h, const char *side, int restore_only, int *falhas, int 
         memcpy(&no, tab + i * 20, 4); memcpy(&esz, tab + i * 20 + 4, 4); memcpy(&eoff, tab + i * 20 + 8, 4);
         if (no >= sn) continue;
         { u32 e = no; while (e < sn && str[e]) e++; if (e >= sn) continue; }
+        /* o item 0 nunca sai do lugar: o jogo calcula o tamanho da tabela de nomes pelo deslocamento dele
+           (CPodFile::mount: off0 - 0x60 - 20n, exige n <= x <= 256n); reposicionado, o .POD não monta ("Can't mount") */
+        if (i == 0) continue;
         {   /* .SET de cenário com tabela de reverb? */
             const u8 *nm = str + no, *b = nm, *q;
             for (q = nm; *q; q++) if (*q == '\\' || *q == '/') b = q + 1;
@@ -603,8 +632,8 @@ static int gx_pod(void *h, const char *side, int restore_only, int *falhas, int 
         if (esz == 0 || esz > 64u << 20 || eoff > sz || esz > sz - eoff) { (*falhas)++; continue; }
         if (!(w = gfx_alloc(esz))) { (*falhas)++; continue; }
         if (!gfx_rd(h, eoff, w, esz)) { gfx_free(w); (*falhas)++; continue; }
-        gx_isloop = 0;
-        if (cat == GX_AMBIENTE) {   /* procura <mesmo nome>.SFX e vê se tem "loop" */
+        gx_isloop = 0; gx_is3d = 0; gx_pulado = 0;
+        if (cat == GX_AMBIENTE || cat == GX_MUSICA) {   /* procura <mesmo nome>.SFX e vê se tem "loop" */
             const u8 *nm = str + no; u32 nl = 0, j; while (nm[nl]) nl++;
             for (j = 0; j < n && nl > 4; j++) {
                 u32 n2, s2, o2; const u8 *m2;
@@ -613,14 +642,17 @@ static int gx_pod(void *h, const char *side, int restore_only, int *falhas, int 
                 m2 = str + n2;
                 if (gx_ieq(m2, nm, nl - 3) && gx_ieq(m2 + nl - 3, (const u8 *)"SFX", 3) && !m2[nl] && s2 && s2 < 4096 && o2 <= sz && s2 <= sz - o2) {
                     static u8 t[4096]; u32 q2;
-                    if (gfx_rd(h, o2, t, s2)) for (q2 = 0; q2 + 4 <= s2; q2++) if (gx_ieq(t + q2, (const u8 *)"loop", 4)) { gx_isloop = 1; break; }
+                    if (gfx_rd(h, o2, t, s2)) for (q2 = 0; q2 + 4 <= s2; q2++) {
+                        if (gx_ieq(t + q2, (const u8 *)"loop", 4)) gx_isloop = 1;
+                        if (q2 + 7 <= s2 && (gx_ieq(t + q2, (const u8 *)"refDist", 7) || gx_ieq(t + q2, (const u8 *)"minDist", 7))) gx_is3d = 1;
+                    }
                     break;
                 }
             }
         }
         o = gx_process(w, esz, cat, &on);
         gfx_free(w);
-        if (!o) { (*falhas)++; continue; }
+        if (!o) { if (!gx_pulado) (*falhas)++; continue; }
     grava:
         if (troc == 0 && !gfx_writefile(side, sc, 12 + 2 * tn)) { gfx_free(o); troc = -2; break; }   /* 1º som: a tabela nova é gravada no fim */
         if (!gfx_wr(h, cur, o, on)) { gfx_free(o); troc = -2; break; }

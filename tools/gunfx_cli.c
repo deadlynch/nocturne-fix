@@ -38,6 +38,7 @@ int main(int c, char **v) {
         if (!f) { perror(v[2]); return 1; }
         snprintf(side, sizeof side, "%s.nfsom", v[2]);
         if (rt) { gx_rvtab = rt; gx_rvn = rn; gx_jogo = getenv("JOGO") ? getenv("JOGO")[0] : 'N'; }
+        gx_forca_mono = getenv("MONO") != 0;
         r = gx_pod(f, side, v[1][0] == 'r', &falhas, &cams);
         fclose(f);
         printf("resultado %d (cenários %d, câmeras %d), falhas %d\n", r, gx_nset, cams, falhas);
